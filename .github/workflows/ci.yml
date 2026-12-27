@@ -1,0 +1,88 @@
+name: Runtime data
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Verify the reviewed draft and publish it once
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep source inputs and binaries out of Git
+        run: |
+          if git -C . ls-files | grep -Eiq '\.(datc64|bin|bundle|ggpk|dds|webp|csd|psg|zip|pem|key|pfx)$|(^|/)(\.env|\.cache|sources|dist)(/|$)'; then
+            echo "Unexpected private input or compiled file"
+            exit 1
+          fi
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+          python-version: 3.15.3
+      - name: Check native projections, text joins and pack compiler
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --workspace --locked
+          uv sync --locked --extra cdn
+          uv run --locked --no-sync ruff check
+          uv run --locked --no-sync ruff format --check
+          uv run --locked --no-sync python -I -B -m unittest discover -s tests
+          uv run --locked --no-sync python -I -B -m pobr_data identity
+
+  publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: runtime-publication
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+          python-version: 3.15.3
+      - name: Check the exact asset set, public contract and immutable identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv sync --locked --no-dev
+          read -r tag name < <(.venv/bin/python -I -m pobr_data identity)
+          dest=$(mktemp -d)
+          function check_draft() {
+            gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,tagName,targetCommitish,assets |
+              jq -e --arg sha "$GITHUB_SHA" --arg name "$name" --arg tag "$tag" --arg hash "$digest" '
+                .isDraft and .tagName == $tag and .targetCommitish == $sha
+                and ([.assets[].name] | sort) == (["SHA256SUMS", $name] | sort)
+                and any(.assets[]; .name == $name and .digest == ("sha256:" + $hash))'
+          }
+          digest=$(jq -er '.runtime_sha256' inputs/release.json)
+          check_draft
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir "$dest"
+          printf '%s  %s\n' "$digest" "$name" | cmp - "$dest/SHA256SUMS"
+          (cd "$dest" && sha256sum --check SHA256SUMS)
+          .venv/bin/python -I -m pobr_data verify "$dest/$name"
+          check_draft
+          test "$(git -C . ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          test -z "$(git -C . ls-remote --tags origin "refs/tags/$tag")"
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false

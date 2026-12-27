@@ -1,0 +1,24 @@
+{
+  "game_patch": "1.0.1.2.2",
+  "revision": 1,
+  "tree": {
+    "commit": "1a72b08b75823aae3110523a81f164a99511e7e7",
+    "bytes": 5366995,
+    "sha256": "568b170cc9eccdefd9a83aef051d8e047eafca1badd6016e0e77e22a839e4e9b"
+  },
+  "atlas": {
+    "bytes": 19584203,
+    "sha256": "9f2d1d36938f169abc89053bcf2692eca55269867647b64e2e17ecfc9e84dbfc"
+  },
+  "trade": {
+    "international": {
+      "bytes": 997085,
+      "sha256": "a2bd91013c0bbe46ff3f2509739de6999e37be09ad51766806d90338021f5d77"
+    },
+    "china": {
+      "bytes": 1161248,
+      "sha256": "9474f0f108afa77bc3aeae6ce9520d5a7fba345b651825c88e4ff8ebfa4bf6fe"
+    }
+  },
+  "runtime_sha256": "797ceefe437e66a8345ccbc58759d43737448a41edb5d142cd10bfcaacf147de"
+}

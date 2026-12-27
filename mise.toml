@@ -1,0 +1,23 @@
+[tools]
+python = "3.15.3"
+uv = "0.14.0"
+actionlint = "1.7.12"
+
+[env]
+UV_PYTHON = "python"
+
+[tasks.setup]
+run = "uv sync --locked --extra cdn"
+
+[tasks.data]
+run = "uv run --locked --no-sync python -I -B -m pobr_data"
+
+[tasks.check]
+run = """
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+uv run --locked --no-sync ruff check
+uv run --locked --no-sync ruff format --check
+uv run --locked --no-sync python -I -B -m unittest discover -s tests
+"""
