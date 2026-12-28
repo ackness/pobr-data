@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 from .crafting import build_crafting
-from .locale import compile_locales, supplement, write
+from .locale import compile_locales, description_origins, supplement, write
 from .sources import check, digest, document, locked, project, validate_locks
 
 LOCALES = ("en", "zh-CN", "zh-TW")
@@ -129,11 +129,13 @@ def build(root, dest):
         staging = Path(temp)
         projection, out = staging / "projection.json", staging / "runtime"
         tables, source = project(root)
-        supplement(source["tables"]["Descriptions"]["files"], root)
+        files = source["tables"]["Descriptions"]["files"]
+        supplement(files, root)
+        origins = description_origins(files)
         write(projection, source)
-        del source
+        del source, files
         subprocess.run(["target/release/pobr-pack", projection, out], check=True)
-        locales = compile_locales(root, tables, out)
+        locales = compile_locales(root, tables, out, origins)
         build_crafting(tables, out, locales)
         atlas(root, out / "art")
         assets = staging / "assets"

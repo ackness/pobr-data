@@ -135,20 +135,40 @@ def template(original, text):
     return FIELD.sub("#", original).lower(), FIELD.sub(replace, text)
 
 
+def description_origins(files):
+    """Track collect_csd_records' file and record order without adding fields to the runtime."""
+    origins = defaultdict(list)
+    for path in sorted(files):
+        for i, record in enumerate(files[path]["records"]):
+            for group in record["groups"]:
+                origins[group["declared_language"]].append((path, i, record["ids"]))
+    return origins
+
+
+def display_rows(rows, origins):
+    for row, (path, index, ids) in zip(rows, origins, strict=True):
+        if row["ids"] != ids:
+            raise ValueError("description record identity changed")
+        yield dict(row, origin=(path, index))
+
+
 def templates(en, localized, entries):
     def index(records):
         lines = defaultdict(list)
         for row in records:
+            # One record can have multiple phrasings for the same roll. Extra localized
+            # alternatives must not displace the first match or spill into another record.
+            order = defaultdict(int)
             for branch in row["branches"]:
-                key = (tuple(row["ids"]), tuple(branch["conditions"]))
-                lines[key].append(strip_markup(branch["template"]))
+                # Display substitutions reuse the already formatted English rolls.
+                key = (row.get("origin"), tuple(row["ids"]), tuple(branch["conditions"]))
+                lines[key, order[key]].append(strip_markup(branch["template"]))
+                order[key] += 1
         return lines
 
     source = index(en)
     translations = {}
     for key, texts in index(localized).items():
-        # The same stat and conditions can describe an aura and an item in separate files.
-        # Both language packs preserve file order. Do not guess if the contexts do not align.
         originals = source.get(key, [])
         if len(originals) != len(texts):
             originals = list(dict.fromkeys(originals))
@@ -278,7 +298,7 @@ def affinity_bonuses(game, locale, labels):
     return result
 
 
-def compile_locales(root, tables, out):
+def compile_locales(root, tables, out, origins):
     locales = {
         lang: json.loads((out / f"locale-{lang}.json").read_bytes()) for lang in ("en", "zh-CN", "zh-TW")
     }
@@ -346,7 +366,9 @@ def compile_locales(root, tables, out):
             if (aid := skill.get("active_id")) and (value := loc["base_items"].get(skill.get("base_id"))):
                 loc["active_skills"].setdefault(aid, value)
 
-        display["templates"] = templates(en["csd"], loc["csd"], entries)
+        display["templates"] = templates(
+            display_rows(en["csd"], origins[None]), display_rows(loc["csd"], origins[subdir]), entries
+        )
         for name in list(entries):
             if "#" in name:
                 text = entries.pop(name)

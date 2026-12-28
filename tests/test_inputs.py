@@ -8,6 +8,8 @@ import zipfile
 from pobr_data.bundle import identity, verify
 from pobr_data.locale import (
     affinity_bonuses,
+    description_origins,
+    display_rows,
     keyword_popups,
     localize_selections,
     name_only,
@@ -146,6 +148,47 @@ class Inputs(unittest.TestCase):
         self.assertEqual(templates(en, cn[:1], {}), {})
         self.assertEqual(templates(en[1:], cn, {}), {})
         self.assertEqual(templates(en[1:], cn[1:] * 2, {}), {"#% to cold resistance": "冰霜抗性 {0:+d}%"})
+
+    def test_traditional_variants_in_one_record_keep_the_first_matching_description(self):
+        def row(*texts):
+            return {
+                "ids": ["slow"],
+                "branches": [
+                    {"conditions": ["#|-1"], "units": [[-1, 0]], "template": text} for text in texts
+                ],
+            }
+
+        english = row("Enemies in your [Presence] are [Slow|Slowed] by {0}%")
+        traditional = row(
+            "處於你的[Presence|存在範圍]中的敵人會被[Slow|減緩]{0}%",
+            "處於你的[Presence|存在範圍]中的敵人[Slow|行動速度]降低 {0}%",
+        )
+        self.assertEqual(
+            templates([english], [traditional], {}),
+            {"enemies in your presence are slowed by #%": "處於你的存在範圍中的敵人會被減緩{0}%"},
+        )
+
+    def test_missing_localized_groups_cannot_shift_other_records_between_files(self):
+        def record(*languages):
+            return {"ids": ["effect"], "groups": [{"declared_language": lang} for lang in languages]}
+
+        def row(label):
+            return {"ids": ["effect"], "branches": [{"conditions": ["#"], "template": label}]}
+
+        origins = description_origins(
+            {
+                "items": {"records": [record(None, "tw"), record(None)]},
+                "auras": {"records": [record(None)]},
+            }
+        )
+        english = [row("Aura"), row("Item"), row("Passive")]
+        entries = {}
+        templates(display_rows(english, origins[None]), display_rows([row("裝備")], origins["tw"]), entries)
+        self.assertEqual(entries, {"Item": "裝備"})
+        with self.assertRaises(ValueError):
+            list(display_rows(english[:-1], origins[None]))
+        with self.assertRaisesRegex(ValueError, "identity"):
+            list(display_rows([dict(row("Other"), ids=["different"])], origins["tw"]))
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()
