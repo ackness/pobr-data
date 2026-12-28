@@ -18,7 +18,9 @@ def main():
     compile_cmd = commands.add_parser("build", help="compile an offline source directory")
     compile_cmd.add_argument("sources", type=Path)
     compile_cmd.add_argument("destination", type=Path)
-    commands.add_parser("verify", help="check the complete runtime ZIP").add_argument("archive", type=Path)
+    verify_cmd = commands.add_parser("verify", help="check the complete runtime ZIP")
+    verify_cmd.add_argument("archive", type=Path)
+    verify_cmd.add_argument("--current", action="store_true", help="require the current release fields")
     commands.add_parser("identity", help="show the tag and release asset name")
     args = parser.parse_args()
     try:
@@ -30,7 +32,8 @@ def main():
             case "build":
                 print(json.dumps(build(args.sources, args.destination), indent=2))
             case "verify":
-                print(json.dumps(verify(args.archive)))
+                current = args.current or args.archive.name == identity()[1]
+                print(json.dumps(verify(args.archive, current=current)))
     except URLError as error:
         parser.exit(1, f"client download stopped ({getattr(error, 'code', 'network error')})\n")
     except (ValueError, KeyError) as error:

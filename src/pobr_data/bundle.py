@@ -52,7 +52,7 @@ def atlas(root, out):
         write(out / "manifest.json", doc)
 
 
-def verify(archive):
+def verify(archive, *, current=False):
     release = validate_locks()
     with zipfile.ZipFile(archive) as z:
         names = set(z.namelist())
@@ -98,23 +98,31 @@ def verify(archive):
             raise ValueError("wrong pack identity")
         if read("ui-catalog.json")["meta"] != dict(meta, schema_version=1):
             raise ValueError("catalog does not match the game")
+        # Schema 2 predates item help. A current release always needs it, and mixed
+        # old/new locale sets are invalid even in a standalone schema check.
+        help_locales = 0
         for lang in LOCALES:
             loc = read(f"locale-{lang}.json")
             if (
                 loc["meta"] != dict(meta, schema_version=2, lang=lang)
                 or not loc["base_items"]
                 or not loc["csd"]
-                or not loc.get("keywords")
-                or len(loc.get("affinity_bonuses", []))
-                != sum(map(len, game["affinities"]["choices"].values()))
             ):
                 raise ValueError("locale does not match the game")
+            if "keywords" in loc or "affinity_bonuses" in loc:
+                choices = game["affinities"]["choices"]
+                bonuses = loc.get("affinity_bonuses")
+                if not loc.get("keywords") or not bonuses or len(bonuses) != sum(map(len, choices.values())):
+                    raise ValueError(f"incomplete item help in locale {lang}")
+                help_locales += 1
             if lang != "en":
                 display = read(f"display-{lang}.json")
                 if not all(display.values()) or any(
                     "#" in t or re.search(r"\{[:}]", t) for t in display["templates"].values()
                 ):
                     raise ValueError("missing or unresolved translations")
+        if (current or help_locales) and help_locales != len(LOCALES):
+            raise ValueError("missing item help in one or more locales")
         if not read("socketables.json")["items"] or not read("craft-mods.json")["pools"]:
             raise ValueError("missing crafting data")
         return meta
@@ -149,7 +157,7 @@ def build(root, dest):
                     info.external_attr = 0o100644 << 16
                     method = zipfile.ZIP_STORED if path.suffix == ".webp" else zipfile.ZIP_DEFLATED
                     z.writestr(info, path.read_bytes(), compress_type=method, compresslevel=9)
-        meta = verify(archive)
+        meta = verify(archive, current=True)
         sha = digest(archive.read_bytes())
         (assets / "SHA256SUMS").write_text(f"{sha}  {filename}\n", encoding="ascii")
         assets.rename(dest)

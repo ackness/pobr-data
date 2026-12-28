@@ -42,11 +42,13 @@ Check the English and localized keyword IDs and the paired English definitions. 
 
 ```sh
 mise run data build .cache/source dist
-mise run data verify dist/*.zip
+mise run data verify --current dist/*.zip
 (cd dist && sha256sum --check SHA256SUMS)
 mise run data build .cache/source .cache/replay
 diff -qr dist .cache/replay
 ```
+
+Use `verify --current` for release candidates. The build and publication jobs require the current fields in all three locales. Plain `verify` also accepts older archives for this patch that predate the optional item definitions.
 
 The compiler writes a temporary projection and a complete runtime in private staging. It promotes only the verified ZIP and the checksum list to a new destination. Review the printed lock, compare the numerical game data, catalog and CLI results against the last supported application, and record the approved ZIP digest in `inputs/release.json` under `runtime_sha256`. Review the diff, test the application against the candidate and scan the expanded files for secrets before publication.
 

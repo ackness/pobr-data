@@ -1,11 +1,12 @@
 """Small offline fixtures for the physical and localization boundaries."""
 
 import io
+import json
 import struct
 import unittest
 import zipfile
 
-from pobr_data.bundle import identity, verify
+from pobr_data.bundle import LOCALES, identity, verify
 from pobr_data.locale import (
     affinity_bonuses,
     description_origins,
@@ -18,7 +19,7 @@ from pobr_data.locale import (
     templates,
 )
 from pobr_data.native import descriptions, table
-from pobr_data.sources import check, digest
+from pobr_data.sources import check, digest, document
 
 
 class Inputs(unittest.TestCase):
@@ -189,6 +190,55 @@ class Inputs(unittest.TestCase):
             list(display_rows(english[:-1], origins[None]))
         with self.assertRaisesRegex(ValueError, "identity"):
             list(display_rows([dict(row("Other"), ids=["different"])], origins["tw"]))
+
+    def test_schema_two_archives_and_current_publication_have_distinct_help_requirements(self):
+        pin = document("release")
+        meta = {
+            "game_patch": pin["game_patch"],
+            "realm": "international",
+            "facts_sha256": "a" * 64,
+            "schema_version": 18,
+        }
+        sheet = "sheets/test.webp"
+        art = {
+            **meta,
+            "official_tree_revision": pin["tree"]["commit"],
+            "sheets": {"a": {"file": sheet, "url": "/data/art/" + sheet, "bytes": 1, "sha256": digest(b"a")}},
+        }
+
+        def archive(languages):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("art/manifest.json", json.dumps(art))
+                z.writestr("art/" + sheet, b"a")
+                z.writestr(
+                    "game-pack.json", json.dumps({"meta": meta, "affinities": {"choices": {"a": {"1": {}}}}})
+                )
+                z.writestr("ui-catalog.json", json.dumps({"meta": dict(meta, schema_version=1)}))
+                z.writestr("socketables.json", '{"items":[1]}')
+                z.writestr("craft-mods.json", '{"pools":[1]}')
+                for lang in LOCALES:
+                    loc = {
+                        "meta": dict(meta, schema_version=2, lang=lang),
+                        "base_items": {"a": "x"},
+                        "csd": [1],
+                    }
+                    if lang in languages:
+                        loc.update(
+                            keywords={"a": {"term": "A", "definition": "B"}},
+                            affinity_bonuses=[{"labels": ["a"], "tag": "life", "bonuses": ["+1"]}],
+                        )
+                    z.writestr(f"locale-{lang}.json", json.dumps(loc))
+                    if lang != "en":
+                        z.writestr(f"display-{lang}.json", '{"templates":{"a":"b"}}')
+            return buf
+
+        self.assertEqual(verify(archive([])), meta)
+        self.assertEqual(verify(archive(LOCALES), current=True), meta)
+        with self.assertRaisesRegex(ValueError, "locale"):
+            verify(archive([]), current=True)
+        with self.assertRaisesRegex(ValueError, "locale"):
+            verify(archive(["zh-TW"]))
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()
