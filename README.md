@@ -21,15 +21,21 @@ The [Rust model](crates/model) supplies the JSON types and validation used by bo
 | Member | Reader | Purpose |
 | --- | --- | --- |
 | `game-pack.json` | CLI, WASM | International IDs, skill levels, native stats, grants, equipment, passive graph and game constants, schema 18 |
-| `locale-{en,zh-CN,zh-TW}.json` | CLI, WASM, Web | Localized names and clipboard descriptions, schema 2 |
-| `ui-catalog.json` | Web | Skills, classes, passive positions, bases and minions, schema 1 |
+| `locale-{en,zh-CN,zh-TW}.json` | CLI, WASM, Web | Localized names, clipboard descriptions, keyword definitions and Affinity bonuses, schema 2 |
+| `ui-catalog.json` | Web | Skills, classes, ascendancy variants, passive positions, bases and minions, schema 1 |
 | `display-{zh-CN,zh-TW}.json` | Web | Labels, support text and indexed roll templates |
 | `craft-mods.json`, `socketables.json` | Web | Crafting pools, runes and soul cores |
 | `art/manifest.json`, `art/sheets/*.webp` | Web | Atlas regions, file hashes and images |
 
 `meta.facts_sha256` identifies the verified compiler projection shared by the game pack, localized packs and catalog. It differs from the SHA-256 of the entire ZIP. Match the game patch, schema, realm and projection before combining files. Keep the release intact.
 
+An ascendancy with a `variant` uses the coordinates and links of its `base`. Each `overrides` entry maps an original graph ID to a replacement effect ID and its display metadata. Selections keep the original position ID.
+
 ## Reading saved items
+
+The optional `keywords` dictionary maps client link IDs to a localized term and definition. Bind a link such as `[Resistances|Cold Resistance]` by its ID. Plain item text can recover the ID from an unambiguous description template. A missing definition leaves the original text readable.
+
+Each `affinity_bonuses` entry contains the accepted labels, the matching modifier tag and the ordered bonuses for one Affinity. The first bonus requires one matching equipped item. These display strings use the international values and the locale's unit formatting. Calculations read the original choices from `game-pack.json`.
 
 Revision 2 accepts [46 older Traditional Chinese Affinity labels](inputs/rc1-zh-TW.json) from [PoBR v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) when decoding saved jewel text. For example, `獲得高階雷霆親和` and the client spelling `獲得高階雷鳴親和` select the same Greater Fulmination branch. Only the official client spelling appears in the display dictionary. The aliases carry no stat values.
 

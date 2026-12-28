@@ -32,8 +32,7 @@ fn reject(overrides: &[(&str, &str)], tag: &str, expected: &[&str]) {
     );
 }
 
-#[test]
-fn ui_stat_sets_keep_native_indices_across_hidden_labels() {
+fn game_constants() -> String {
     let constants =
         serde_json::to_value(pobr_data_model::pack_domains::GameConstants::default()).unwrap();
     let rows: Vec<_> = constants
@@ -43,7 +42,61 @@ fn ui_stat_sets_keep_native_indices_across_hidden_labels() {
         .enumerate()
         .map(|(i, id)| json!({"_row":i,"values":{"Id":id,"Value":1,"Divisor":1}}))
         .collect();
-    let constants = json!({"rows":rows}).to_string();
+    json!({"rows":rows}).to_string()
+}
+
+#[test]
+fn variant_ascendancy_uses_the_original_graph_and_verified_alternate_effect() {
+    let constants = game_constants();
+    let mut tree = json!({
+        "classes":[{"name":"Witch","ascendancies":[
+            {"id":"A","overridePairs":[]}, {"id":"B","overridePairs":{"1":2}}
+        ]}],
+        "nodes":{"1":{"id":"Original","ascendancyId":"A","x":100,"y":1}},
+        "skillOverrides":{"2":{"id":"Alt","name":"Life","stats":["+10 Life"]}}
+    });
+    let data = |tree: &str| {
+        inputs(&[
+            ("GameConstants", &constants),
+            ("Tree", tree),
+            (
+                "Ascendancy",
+                r#"{"rows":[{"_row":0,"values":{"Id":"A","Name":"Base"}}]}"#,
+            ),
+            (
+                "PassiveSkills",
+                r#"{"rows":[
+            {"_row":0,"values":{"Id":"Original","Ascendancy":0}},
+            {"_row":1,"values":{"Id":"Alt"}}
+        ]}"#,
+            ),
+            (
+                "Graph",
+                r#"{"class_overrides":[],"definitions":[],"default_graph_instances":[
+            {"graph_id":1,"definition":{"row":0}},{"graph_id":2,"definition":{"row":1}}
+        ]}"#,
+            ),
+        ])
+    };
+    let (_, _, catalog) = pobr_pack::compile(&data(&tree.to_string())).unwrap();
+    assert_eq!(catalog.passives.len(), 1);
+    let asc = &catalog.classes[0].ascendancies;
+    assert!(asc[0].variant.is_none());
+    let variant = asc[1].variant.as_ref().unwrap();
+    assert_eq!(variant.base, "A");
+    let (id, effect) = &variant.overrides[&1];
+    assert_eq!((*id, effect.key.as_str()), (2, "Alt"));
+    tree["skillOverrides"]["2"]["id"] = json!("Wrong");
+    let error = pobr_pack::compile(&data(&tree.to_string())).unwrap_err();
+    assert!(
+        error.contains("invalid B ascendancy replacement 1/2"),
+        "{error}"
+    );
+}
+
+#[test]
+fn ui_stat_sets_keep_native_indices_across_hidden_labels() {
+    let constants = game_constants();
     let active = r#"{"rows":[{"_row":2,"values":{"Id":"Skill","DisplayedName":"Skill"}}]}"#;
     let effects = r#"{"rows":[
         {"_row":0,"values":{"Id":"Test","ActiveSkill":2,"Unknown6":0,"StatSet":9,"AdditionalStatSets":[4,8]}}

@@ -81,7 +81,7 @@ jobs:
           gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir "$dest"
           printf '%s  %s\n' "$digest" "$name" | cmp - "$dest/SHA256SUMS"
           (cd "$dest" && sha256sum --check SHA256SUMS)
-          .venv/bin/python -I -m pobr_data verify "$dest/$name"
+          .venv/bin/python -I -m pobr_data verify --current "$dest/$name"
           check_draft
           test "$(git -C . ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           test -z "$(git -C . ls-remote --tags origin "refs/tags/$tag")"

@@ -135,22 +135,53 @@ def template(original, text):
     return FIELD.sub("#", original).lower(), FIELD.sub(replace, text)
 
 
+def description_origins(files):
+    """Track collect_csd_records' file and record order without adding fields to the runtime."""
+    origins = defaultdict(list)
+    for path in sorted(files):
+        for i, record in enumerate(files[path]["records"]):
+            for group in record["groups"]:
+                origins[group["declared_language"]].append((path, i, record["ids"]))
+    return origins
+
+
+def display_rows(rows, origins):
+    for row, (path, index, ids) in zip(rows, origins, strict=True):
+        if row["ids"] != ids:
+            raise ValueError("description record identity changed")
+        yield dict(row, origin=(path, index))
+
+
 def templates(en, localized, entries):
     def index(records):
+        lines = defaultdict(list)
         for row in records:
+            # One record can have multiple phrasings for the same roll. Extra localized
+            # alternatives must not displace the first match or spill into another record.
+            order = defaultdict(int)
             for branch in row["branches"]:
-                yield (tuple(row["ids"]), tuple(branch["conditions"])), strip_markup(branch["template"])
+                # Display substitutions reuse the already formatted English rolls.
+                key = (row.get("origin"), tuple(row["ids"]), tuple(branch["conditions"]))
+                lines[key, order[key]].append(strip_markup(branch["template"]))
+                order[key] += 1
+        return lines
 
-    source = dict(index(en))
+    source = index(en)
     translations = {}
-    for key, text in index(localized):
-        original = source.get(key)
-        if not original or not HAN.search(text):
+    for key, texts in index(localized).items():
+        originals = source.get(key, [])
+        if len(originals) != len(texts):
+            originals = list(dict.fromkeys(originals))
+            texts = list(dict.fromkeys(texts))
+        if len(originals) != len(texts):
             continue
-        if not FIELD.search(original) and not FIELD.search(text):
-            entries.setdefault(original, text)
-        elif pair := template(original, text):
-            translations.setdefault(*pair)
+        for original, text in zip(originals, texts, strict=True):
+            if not original or not HAN.search(text):
+                continue
+            if not FIELD.search(original) and not FIELD.search(text):
+                entries.setdefault(original, text)
+            elif pair := template(original, text):
+                translations.setdefault(*pair)
     return translations
 
 
@@ -178,11 +209,102 @@ def localize_selections(game, loc, entries, aliases):
         raise ValueError("unknown affinity alias source")
 
 
-def compile_locales(root, tables, out):
+# The pack orders contextual descriptions first, then the native item descriptions.
+def index_csd(lp):
+    return {tuple(r["ids"]): r["branches"] for r in lp["csd"] if r["branches"]}
+
+
+def template_for_ids(csd_map, stat_ids, vals):
+    def matches(c, v):
+        if not c or c == "#":
+            return True
+        if c.startswith("!"):
+            return v != float(c[1:])
+        if "|" not in c:
+            return v == float(c)
+        lo, hi = c.split("|", 1)
+        return (lo == "#" or v >= float(lo)) and (hi == "#" or v <= float(hi))
+
+    for br in csd_map.get(tuple(stat_ids), []):
+        if all(matches(c, v) for c, v in zip(br["conditions"], vals)):
+            positions = iter(range(len(stat_ids)))
+            tpl = re.sub(
+                r"\{(?=[:}])", lambda _, it=positions: "{" + str(next(it)), strip_markup(br["template"])
+            )
+            if tpl:
+                return tpl, br.get("units", [])
+
+
+def format_csd(csd_map, stat_ids, vals):
+    match = template_for_ids(csd_map, stat_ids, vals)
+    if not match:
+        return None
+    tpl, units = match
+
+    def repl(m):
+        i = int(m.group(1))
+        if i >= len(vals):
+            return m.group(0)
+        scale, offset = units[i] if units else (1, 0)
+        value = (vals[i] - offset) / scale
+        sign = "+" if "+" in (m.group(2) or "") and value >= 0 else ""
+        return sign + f"{value:.2f}".rstrip("0").rstrip(".")
+
+    return re.sub(r"\{(\d+)(?::([^}]+))?\}", repl, tpl)
+
+
+def keyword_popups(english, default, local=None):
+    """Keep display text separate from the stat decoder, keyed by native link target."""
+    entries = {}
+    seen = set()
+    for source, base, row in zip(english, default, english if local is None else local, strict=True):
+        key = source["Id"]
+        if not key or key.lower() in seen or source != base or key != row["Id"]:
+            raise ValueError("invalid keyword identity or English text")
+        seen.add(key.lower())
+        if key == "Test" or not source["Term"] or not source["Definition"]:
+            continue
+        if any("[DNT" in r[k] for r in (source, row) for k in ("Term", "Definition")):
+            continue
+        term = strip_markup(row["Term"])
+        text = strip_markup(row["Definition"]).replace("\r\n", "\n")
+        # Expedition runes embed texture and font directives inside the definition.
+        text = re.sub(r"<<[^>]+>>|<[^>]+>|[{}]", "", text).strip()
+        if term and text and (local is None or HAN.search(text)):
+            entries[key] = {"term": term, "definition": text}
+    return entries
+
+
+def affinity_bonuses(game, locale, labels):
+    """Render the ordered, per-item grants using the same choices as the engine."""
+    rules = game["affinities"]
+    tags = {mask: tag for tag, mask in rules["tags"].items()}
+    names = defaultdict(list)
+    for row in labels:
+        if len(row["ids"]) != 1 or (stat := row["ids"][0]) not in rules["choices"]:
+            continue
+        for branch in row["branches"]:
+            key = branch["conditions"][0]
+            if key in rules["choices"][stat]:
+                names[stat, key].append(branch["template"])
+    csd = index_csd(locale)
+    result = []
+    for stat, choices in rules["choices"].items():
+        for key, choice in choices.items():
+            lines = [format_csd(csd, [s], [v]) for s, v in choice["stats"]]
+            if not names[stat, key] or not lines or any(not line or "{" in line for line in lines):
+                raise ValueError(f"incomplete affinity text for {stat}/{key}")
+            result.append({"labels": names[stat, key], "tag": tags[choice["tag"]], "bonuses": lines})
+    return result
+
+
+def compile_locales(root, tables, out, origins):
     locales = {
         lang: json.loads((out / f"locale-{lang}.json").read_bytes()) for lang in ("en", "zh-CN", "zh-TW")
     }
     en = locales["en"]
+    keywords = tables["KeywordPopups"]
+    en["keywords"] = keyword_popups(keywords, keywords)
     for table_id in ("BaseItemTypes", "ActiveSkills", "PassiveSkills", "Ascendancy"):
         field, section = LABELS[table_id]
         en[section] = {r["Id"]: r[field] for r in tables[table_id] if r["Id"] and r[field]}
@@ -203,6 +325,10 @@ def compile_locales(root, tables, out):
         def rows(name, fields, prefix="", *, realm=realm, pins=pins):
             path = f"Data/Balance/{prefix}{name}.datc64"
             return table(locked(root / realm, path, pins[path]), layout[name], fields)
+
+        fields = ("Id", "Term", "Definition")
+        default = keywords if realm == "international" else rows("KeywordPopups", fields)
+        loc["keywords"] = keyword_popups(keywords, default, rows("KeywordPopups", fields, subdir + "/"))
 
         for name, (field, section) in LABELS.items():
             key = "HASH32" if name == "Words" else "Id"
@@ -240,7 +366,9 @@ def compile_locales(root, tables, out):
             if (aid := skill.get("active_id")) and (value := loc["base_items"].get(skill.get("base_id"))):
                 loc["active_skills"].setdefault(aid, value)
 
-        display["templates"] = templates(en["csd"], loc["csd"], entries)
+        display["templates"] = templates(
+            display_rows(en["csd"], origins[None]), display_rows(loc["csd"], origins[subdir]), entries
+        )
         for name in list(entries):
             if "#" in name:
                 text = entries.pop(name)
@@ -251,6 +379,7 @@ def compile_locales(root, tables, out):
         localize_selections(game, loc, entries, document("rc1-zh-TW") if lang == "zh-TW" else {})
         write(out / f"display-{lang}.json", display)
     for lang, locale in locales.items():
+        locale["affinity_bonuses"] = affinity_bonuses(game, locale, (game if lang == "en" else locale)["csd"])
         write(out / f"locale-{lang}.json", locale)
     return locales
 

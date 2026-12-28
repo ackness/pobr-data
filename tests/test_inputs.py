@@ -1,14 +1,25 @@
 """Small offline fixtures for the physical and localization boundaries."""
 
 import io
+import json
 import struct
 import unittest
 import zipfile
 
-from pobr_data.bundle import identity, verify
-from pobr_data.locale import localize_selections, name_only, pair, template
+from pobr_data.bundle import LOCALES, identity, verify
+from pobr_data.locale import (
+    affinity_bonuses,
+    description_origins,
+    display_rows,
+    keyword_popups,
+    localize_selections,
+    name_only,
+    pair,
+    template,
+    templates,
+)
 from pobr_data.native import descriptions, table
-from pobr_data.sources import check, digest
+from pobr_data.sources import check, digest, document
 
 
 class Inputs(unittest.TestCase):
@@ -64,10 +75,170 @@ class Inputs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 localize_selections(game, {"csd": [row()]}, entries, aliases)
 
+    def test_keywords_keep_native_identity_and_only_player_facing_text(self):
+        source = {"Id": "A", "Term": "Rune", "Definition": "Gain [Fire] damage."}
+        localized = dict(source, Term="符文", Definition="<<Icon>><rgb(1,2,3)>{[Fire|火焰]}\r\n伤害")
+        unused = dict(source, Id="B", Term="[DNT-UNUSED] Rune")
+        empty = dict(source, Id="C", Definition="")
+        rows = [source, unused, empty]
+        self.assertEqual(keyword_popups(rows, rows)["A"]["definition"], "Gain Fire damage.")
+        self.assertEqual(
+            keyword_popups(rows, rows, [localized, dict(localized, Id="B"), empty]),
+            {"A": {"term": "符文", "definition": "火焰\n伤害"}},
+        )
+        with self.assertRaises(ValueError):
+            keyword_popups([source], [dict(source, Definition="Different")], [localized])
+        with self.assertRaises(ValueError):
+            keyword_popups([source], [source], [dict(localized, Id="Other")])
+        with self.assertRaises(ValueError):
+            keyword_popups(rows, rows, [localized])
+        conflicting = [source, dict(source, Id="a")]
+        with self.assertRaises(ValueError):
+            keyword_popups(conflicting, conflicting)
+
+    def test_affinity_labels_share_ordered_bonuses_and_native_units(self):
+        choice = {"tag": 4, "stats": [["life", 60], ["regen", 120]]}
+        game = {"affinities": {"tags": {"life": 4}, "choices": {"selection": {"7": choice}}}}
+        labels = [
+            {
+                "ids": ["selection"],
+                "branches": [
+                    {"conditions": [key], "template": text}
+                    for key, text in [("#", "{0}"), ("7", "甲"), ("7", "舊")]
+                ],
+            }
+        ]
+        loc = {
+            "csd": [
+                {"ids": ["life"], "branches": [{"conditions": ["#"], "template": "{0:+d} [Life|生命]"}]},
+                {
+                    "ids": ["regen"],
+                    "branches": [{"conditions": ["1|#"], "template": "{0}%", "units": [[60, 0]]}],
+                },
+            ]
+        }
+        self.assertEqual(
+            affinity_bonuses(game, loc, labels),
+            [{"labels": ["甲", "舊"], "tag": "life", "bonuses": ["+60 生命", "2%"]}],
+        )
+        with self.assertRaises(ValueError):
+            affinity_bonuses(game, loc, [])
+        loc["csd"].pop()
+        with self.assertRaises(ValueError):
+            affinity_bonuses(game, loc, labels)
+
     def test_ui_roll_indices_follow_english_order(self):
         self.assertEqual(template("{1} to {2}", "{2} 至 {1}"), ("# to #", "{1} 至 {0}"))
         self.assertEqual(template("{:+d} Life", "生命 {:+d}"), ("# life", "生命 {0:+d}"))
         self.assertIsNone(template("{0} to {1}", "{0}"))
+
+    def test_equipment_and_nearby_effects_with_shared_stat_ids_keep_their_own_links(self):
+        def lines(*descriptions):
+            return [
+                {"ids": ["cold_res"], "branches": [{"conditions": ["#"], "template": text}]}
+                for text in descriptions
+            ]
+
+        en = lines(
+            "Nearby Enemies have {0:+d}% to [Cold] Resistance", "{0:+d}% to [Resistances|Cold Resistance]"
+        )
+        cn = lines("周围敌人的[Cold|冰霜]抗性 {0:+d}%", "[Resistances|冰霜抗性] {0:+d}%")
+        localized = templates(en, cn, {})
+        self.assertEqual(localized["#% to cold resistance"], "冰霜抗性 {0:+d}%")
+        self.assertEqual(localized["nearby enemies have #% to cold resistance"], "周围敌人的冰霜抗性 {0:+d}%")
+        self.assertEqual(templates(en, cn[:1], {}), {})
+        self.assertEqual(templates(en[1:], cn, {}), {})
+        self.assertEqual(templates(en[1:], cn[1:] * 2, {}), {"#% to cold resistance": "冰霜抗性 {0:+d}%"})
+
+    def test_traditional_variants_in_one_record_keep_the_first_matching_description(self):
+        def row(*texts):
+            return {
+                "ids": ["slow"],
+                "branches": [
+                    {"conditions": ["#|-1"], "units": [[-1, 0]], "template": text} for text in texts
+                ],
+            }
+
+        english = row("Enemies in your [Presence] are [Slow|Slowed] by {0}%")
+        traditional = row(
+            "處於你的[Presence|存在範圍]中的敵人會被[Slow|減緩]{0}%",
+            "處於你的[Presence|存在範圍]中的敵人[Slow|行動速度]降低 {0}%",
+        )
+        self.assertEqual(
+            templates([english], [traditional], {}),
+            {"enemies in your presence are slowed by #%": "處於你的存在範圍中的敵人會被減緩{0}%"},
+        )
+
+    def test_missing_localized_groups_cannot_shift_other_records_between_files(self):
+        def record(*languages):
+            return {"ids": ["effect"], "groups": [{"declared_language": lang} for lang in languages]}
+
+        def row(label):
+            return {"ids": ["effect"], "branches": [{"conditions": ["#"], "template": label}]}
+
+        origins = description_origins(
+            {
+                "items": {"records": [record(None, "tw"), record(None)]},
+                "auras": {"records": [record(None)]},
+            }
+        )
+        english = [row("Aura"), row("Item"), row("Passive")]
+        entries = {}
+        templates(display_rows(english, origins[None]), display_rows([row("裝備")], origins["tw"]), entries)
+        self.assertEqual(entries, {"Item": "裝備"})
+        with self.assertRaises(ValueError):
+            list(display_rows(english[:-1], origins[None]))
+        with self.assertRaisesRegex(ValueError, "identity"):
+            list(display_rows([dict(row("Other"), ids=["different"])], origins["tw"]))
+
+    def test_schema_two_archives_and_current_publication_have_distinct_help_requirements(self):
+        pin = document("release")
+        meta = {
+            "game_patch": pin["game_patch"],
+            "realm": "international",
+            "facts_sha256": "a" * 64,
+            "schema_version": 18,
+        }
+        sheet = "sheets/test.webp"
+        art = {
+            **meta,
+            "official_tree_revision": pin["tree"]["commit"],
+            "sheets": {"a": {"file": sheet, "url": "/data/art/" + sheet, "bytes": 1, "sha256": digest(b"a")}},
+        }
+
+        def archive(languages):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("art/manifest.json", json.dumps(art))
+                z.writestr("art/" + sheet, b"a")
+                z.writestr(
+                    "game-pack.json", json.dumps({"meta": meta, "affinities": {"choices": {"a": {"1": {}}}}})
+                )
+                z.writestr("ui-catalog.json", json.dumps({"meta": dict(meta, schema_version=1)}))
+                z.writestr("socketables.json", '{"items":[1]}')
+                z.writestr("craft-mods.json", '{"pools":[1]}')
+                for lang in LOCALES:
+                    loc = {
+                        "meta": dict(meta, schema_version=2, lang=lang),
+                        "base_items": {"a": "x"},
+                        "csd": [1],
+                    }
+                    if lang in languages:
+                        loc.update(
+                            keywords={"a": {"term": "A", "definition": "B"}},
+                            affinity_bonuses=[{"labels": ["a"], "tag": "life", "bonuses": ["+1"]}],
+                        )
+                    z.writestr(f"locale-{lang}.json", json.dumps(loc))
+                    if lang != "en":
+                        z.writestr(f"display-{lang}.json", '{"templates":{"a":"b"}}')
+            return buf
+
+        self.assertEqual(verify(archive([])), meta)
+        self.assertEqual(verify(archive(LOCALES), current=True), meta)
+        with self.assertRaisesRegex(ValueError, "locale"):
+            verify(archive([]), current=True)
+        with self.assertRaisesRegex(ValueError, "locale"):
+            verify(archive(["zh-TW"]))
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()
