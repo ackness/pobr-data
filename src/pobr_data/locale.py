@@ -154,6 +154,30 @@ def templates(en, localized, entries):
     return translations
 
 
+def localize_selections(game, loc, entries, aliases):
+    """Match saved labels to the same native branch without changing display text."""
+    choices = game["affinities"]["choices"]
+    selections = {
+        r["ids"][0]: r["branches"] for r in loc["csd"] if len(r["ids"]) == 1 and r["ids"][0] in choices
+    }
+    owners = {}
+    unmatched = set(aliases)
+    for record in game["csd"]:
+        if len(record["ids"]) != 1 or (stat := record["ids"][0]) not in choices:
+            continue
+        for branch in record["branches"]:
+            if (key := branch["conditions"][0]) not in choices[stat]:
+                continue
+            name = branch["template"]
+            unmatched.discard(name)
+            for label in dict.fromkeys((entries[name], aliases.get(name, entries[name]))):
+                if owners.setdefault(label, (stat, key)) != (stat, key):
+                    raise ValueError("ambiguous affinity label")
+                selections[stat].append(dict(branch, template=label))
+    if unmatched:
+        raise ValueError("unknown affinity alias source")
+
+
 def compile_locales(root, tables, out):
     locales = {
         lang: json.loads((out / f"locale-{lang}.json").read_bytes()) for lang in ("en", "zh-CN", "zh-TW")
@@ -165,7 +189,6 @@ def compile_locales(root, tables, out):
     layout = document("layout")
     catalog = json.loads((out / "ui-catalog.json").read_bytes())
     game = json.loads((out / "game-pack.json").read_bytes())
-    choices = game["affinities"]["choices"]
     minions = {r["id"] for r in catalog["minions"]}
     for lang, realm, subdir in [
         ("zh-TW", "international", "Traditional Chinese"),
@@ -225,14 +248,7 @@ def compile_locales(root, tables, out):
                     display["templates"].setdefault(
                         name.replace("+#", "#").lower(), text.replace("+#", "{0:+d}").replace("#", "{0}")
                     )
-        selections = {
-            r["ids"][0]: r["branches"] for r in loc["csd"] if len(r["ids"]) == 1 and r["ids"][0] in choices
-        }
-        for record in game["csd"]:
-            if len(record["ids"]) == 1 and (stat := record["ids"][0]) in choices:
-                for branch in record["branches"]:
-                    if branch["conditions"][0] in choices[stat]:
-                        selections[stat].append(dict(branch, template=entries[branch["template"]]))
+        localize_selections(game, loc, entries, document("rc1-zh-TW") if lang == "zh-TW" else {})
         write(out / f"display-{lang}.json", display)
     for lang, locale in locales.items():
         write(out / f"locale-{lang}.json", locale)

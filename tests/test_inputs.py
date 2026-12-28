@@ -6,7 +6,7 @@ import unittest
 import zipfile
 
 from pobr_data.bundle import identity, verify
-from pobr_data.locale import name_only, pair, template
+from pobr_data.locale import localize_selections, name_only, pair, template
 from pobr_data.native import descriptions, table
 from pobr_data.sources import check, digest
 
@@ -44,6 +44,25 @@ class Inputs(unittest.TestCase):
         self.assertFalse(match(dict(en, Name="Gem"), cn))
         with self.assertRaises(ValueError):
             match(en, dict(cn, Id="B"))
+
+    def test_saved_affinity_names_only_extend_decoding(self):
+        def row(*names):
+            branches = [{"template": name, "conditions": [str(i)]} for i, name in enumerate(names, 1)]
+            return {"ids": ["selection"], "branches": branches}
+
+        entries = {"A": "甲", "B": "乙"}
+        game = {
+            "affinities": {"choices": {"selection": {"1", "2"}}},
+            "csd": [row("A", "B")],
+        }
+        loc = {"csd": [row()]}
+        localize_selections(game, loc, entries, {"A": "舊"})
+        self.assertEqual(entries["A"], "甲")
+        by_name = {b["template"]: b["conditions"] for b in loc["csd"][0]["branches"]}
+        self.assertEqual(by_name, {"甲": ["1"], "舊": ["1"], "乙": ["2"]})
+        for aliases in ({"A": "乙"}, {"C": "丙"}):
+            with self.assertRaises(ValueError):
+                localize_selections(game, {"csd": [row()]}, entries, aliases)
 
     def test_ui_roll_indices_follow_english_order(self):
         self.assertEqual(template("{1} to {2}", "{2} 至 {1}"), ("# to #", "{1} 至 {0}"))

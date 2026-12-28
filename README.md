@@ -10,7 +10,7 @@ From a PoBR checkout, run `mise run data:prepare`. The [data lock](https://githu
 
 ```sh
 sha256sum --check SHA256SUMS
-unzip -p pobr-runtime-1.0.1.2.2-1.zip game-pack.json > game-pack.json
+unzip -p pobr-runtime-1.0.1.2.2-2.zip game-pack.json > game-pack.json
 pobr doctor --pack game-pack.json
 ```
 
@@ -28,6 +28,10 @@ The [Rust model](crates/model) supplies the JSON types and validation used by bo
 | `art/manifest.json`, `art/sheets/*.webp` | Web | Atlas regions, file hashes and images |
 
 `meta.facts_sha256` identifies the verified compiler projection shared by the game pack, localized packs and catalog. It differs from the SHA-256 of the entire ZIP. Match the game patch, schema, realm and projection before combining files. Keep the release intact.
+
+## Reading saved items
+
+Revision 2 accepts [46 older Traditional Chinese Affinity labels](inputs/rc1-zh-TW.json) from [PoBR v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) when decoding saved jewel text. For example, `獲得高階雷霆親和` and the client spelling `獲得高階雷鳴親和` select the same Greater Fulmination branch. Only the official client spelling appears in the display dictionary. The aliases carry no stat values.
 
 ## Sources and boundaries
 
