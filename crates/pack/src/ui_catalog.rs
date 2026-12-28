@@ -23,6 +23,14 @@ pub struct UiCatalogMeta {
 pub struct UiAscendancy {
     pub id: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<AscendancyVariant>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AscendancyVariant {
+    pub base: String,
+    pub overrides: BTreeMap<u32, (u32, UiPassiveEffect)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -320,19 +328,62 @@ pub(super) fn compile(
                     Ok((id, effect(node)))
                 })
                 .collect::<Result<_, String>>()?;
-            let ascendancies = c
-                .ascendancies
-                .into_iter()
-                .filter_map(|a| {
-                    let id = a.id?;
-                    let name = asc_names
-                        .get(&id)
-                        .cloned()
-                        .or(a.name)
-                        .unwrap_or_else(|| id.clone());
-                    (!name.starts_with("[DNT")).then_some(UiAscendancy { id, name })
-                })
-                .collect();
+            let mut ascendancies = Vec::new();
+            for a in c.ascendancies {
+                let Some(id) = a.id else { continue };
+                let name = asc_names
+                    .get(&id)
+                    .cloned()
+                    .or(a.name)
+                    .unwrap_or_else(|| id.clone());
+                if name.starts_with("[DNT") {
+                    continue;
+                }
+                let variant = match a.override_pairs {
+                    Some(OverridePairs::Nodes(pairs)) if !pairs.is_empty() => {
+                        let mut base = None;
+                        let mut overrides = BTreeMap::new();
+                        for (source, target) in pairs {
+                            let node =
+                                ot.nodes.get(&source).ok_or("missing ascendancy position")?;
+                            let plane = node
+                                .ascendancy_id
+                                .as_ref()
+                                .ok_or("missing base ascendancy")?;
+                            let gid = source.parse().map_err(|_| "invalid ascendancy position")?;
+                            let replacement = ot
+                                .skill_overrides
+                                .get(&target)
+                                .ok_or("missing ascendancy effect")?;
+                            if *base.get_or_insert(plane) != plane
+                                || plane == &id
+                                || !placed_ids.contains(&gid)
+                                || pack.passive(gid).is_none_or(|n| {
+                                    n.ascendancy.as_ref() != Some(plane)
+                                        || Some(&n.id) != node.id.as_ref()
+                                })
+                                || pack.passive(target).is_none_or(|n| {
+                                    Some(&n.id) != replacement.id.as_ref()
+                                        || n.ascendancy.as_ref().is_some_and(|a| a != &id)
+                                })
+                                || overrides
+                                    .insert(gid, (target, effect(replacement)))
+                                    .is_some()
+                            {
+                                return Err(format!(
+                                    "invalid {id} ascendancy replacement {gid}/{target}"
+                                ));
+                            }
+                        }
+                        base.map(|name| AscendancyVariant {
+                            base: name.clone(),
+                            overrides,
+                        })
+                    }
+                    _ => None,
+                };
+                ascendancies.push(UiAscendancy { id, name, variant });
+            }
             Ok(UiClass {
                 overrides,
                 name: c.name,
@@ -515,6 +566,16 @@ struct OtClass {
 struct OtAsc {
     id: Option<String>,
     name: Option<String>,
+    #[serde(rename = "overridePairs")]
+    override_pairs: Option<OverridePairs>,
+}
+
+// GGG represents an empty map with [] in the tree export.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OverridePairs {
+    Empty([(); 0]),
+    Nodes(BTreeMap<String, u32>),
 }
 
 #[derive(Default, Deserialize)]

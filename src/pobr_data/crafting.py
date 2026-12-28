@@ -2,9 +2,8 @@
 
 import collections
 import json
-import re
 
-from .locale import strip_markup, write
+from .locale import format_csd, index_csd, template_for_ids, write
 
 
 def build_crafting(tables, data_dir, locales):
@@ -13,50 +12,9 @@ def build_crafting(tables, data_dir, locales):
     two_handed = {r["ItemClass"] for r in tables["WieldableClasses"] if r["TwoWeaponSlots"]}
     bits = tables["BaseItemTypes"]
 
-    # The pack orders contextual descriptions first, then the native item descriptions.
-    def index_csd(lp):
-        return {tuple(r["ids"]): r["branches"] for r in lp["csd"] if r["branches"]}
-
     csd_en = index_csd(lp_en)
     csd_cn = index_csd(lp_cn)
     csd_tw = index_csd(lp_tw)
-
-    def template_for_ids(csd_map, stat_ids, vals):
-        def matches(c, v):
-            if not c or c == "#":
-                return True
-            if c.startswith("!"):
-                return v != float(c[1:])
-            if "|" not in c:
-                return v == float(c)
-            lo, hi = c.split("|", 1)
-            return (lo == "#" or v >= float(lo)) and (hi == "#" or v <= float(hi))
-
-        for br in csd_map.get(tuple(stat_ids), []):
-            if all(matches(c, v) for c, v in zip(br["conditions"], vals)):
-                positions = iter(range(len(stat_ids)))
-                tpl = re.sub(
-                    r"\{(?=[:}])", lambda _, it=positions: "{" + str(next(it)), strip_markup(br["template"])
-                )
-                if tpl:
-                    return tpl, br.get("units", [])
-
-    def format_csd(csd_map, stat_ids, vals):
-        match = template_for_ids(csd_map, stat_ids, vals)
-        if not match:
-            return None
-        tpl, units = match
-
-        def repl(m):
-            i = int(m.group(1))
-            if i >= len(vals):
-                return m.group(0)
-            scale, offset = units[i] if units else (1, 0)
-            value = (vals[i] - offset) / scale
-            sign = "+" if "+" in (m.group(2) or "") and value >= 0 else ""
-            return sign + f"{value:.2f}".rstrip("0").rstrip(".")
-
-        return re.sub(r"\{(\d+)(?::([^}]+))?\}", repl, tpl)
 
     stat_id_by_row = [r["Id"] for r in tables["Stats"]]
     tag_id_by_row = [r["Id"] for r in tables["Tags"]]

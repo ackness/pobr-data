@@ -79,7 +79,7 @@ def project(root):
     source = {
         k: {"rows": [{"_row": n, "values": v} for n, v in enumerate(rows)]}
         for k, rows in tables.items()
-        if k not in {"Words", "ClassPassiveSkillOverrides", "PassiveSkillTrees"}
+        if k not in {"Words", "KeywordPopups", "ClassPassiveSkillOverrides", "PassiveSkillTrees"}
     }
     source["Graph"] = native.passives(graph, tables)
     source["Descriptions"] = {"files": files}

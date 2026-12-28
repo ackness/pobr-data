@@ -27,7 +27,7 @@ Complete the following inputs locally. The build rechecks every digest. A mainta
 | Relative path | Origin |
 | --- | --- |
 | `international/Data/`, `international/Metadata/`, `tree.json` | Created by `fetch` |
-| `china/Data/` | Paired default and Simplified Chinese tables plus item descriptions listed in [china.json](inputs/china.json). Keep native relative paths. |
+| `china/Data/` | Paired default and Simplified Chinese tables, including `KeywordPopups.datc64`, plus item descriptions listed in [china.json](inputs/china.json). Keep native relative paths. |
 | `international/stats.json` | Anonymous snapshot of [GGG trade2 stats](https://www.pathofexile.com/api/trade2/data/stats) |
 | `china/stats.json` | Anonymous snapshot of [Tencent trade2 stats](https://poe.game.qq.com/api/trade2/data/stats) |
 | `art.zip` | For this patch use the [verified atlas](https://github.com/ackness/repoe/releases/tag/art%2F1.0.1.2.2-1) pinned in [release.json](inputs/release.json) |
@@ -35,6 +35,8 @@ Complete the following inputs locally. The build rechecks every digest. A mainta
 Only use anonymous public static endpoints. Stop on HTTP 403, 429 or challenges. Never include requests, cookies, account identifiers, raw client files or acquisition paths in commits or release attachments.
 
 For a new patch, review the official bundle index, resource offsets, column layouts and the GGG tree commit before updating the locks. Recheck the English text alongside the native ID when adding translations. If a saved item used an earlier spelling, bind it to a verified English selection in the decoder. Reject unknown or conflicting labels. Keep the display dictionary tied to the client. Keep combat rules in PoBR.
+
+Check the English and localized keyword IDs and the paired English definitions. Verify every Affinity label, modifier tag and bonus against the corresponding international selection. For a variant ascendancy, check each exported `overridePairs` position and replacement against the passive graph.
 
 ## Reproduce and inspect
 

@@ -6,7 +6,15 @@ import unittest
 import zipfile
 
 from pobr_data.bundle import identity, verify
-from pobr_data.locale import localize_selections, name_only, pair, template
+from pobr_data.locale import (
+    affinity_bonuses,
+    keyword_popups,
+    localize_selections,
+    name_only,
+    pair,
+    template,
+    templates,
+)
 from pobr_data.native import descriptions, table
 from pobr_data.sources import check, digest
 
@@ -64,10 +72,80 @@ class Inputs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 localize_selections(game, {"csd": [row()]}, entries, aliases)
 
+    def test_keywords_keep_native_identity_and_only_player_facing_text(self):
+        source = {"Id": "A", "Term": "Rune", "Definition": "Gain [Fire] damage."}
+        localized = dict(source, Term="符文", Definition="<<Icon>><rgb(1,2,3)>{[Fire|火焰]}\r\n伤害")
+        unused = dict(source, Id="B", Term="[DNT-UNUSED] Rune")
+        empty = dict(source, Id="C", Definition="")
+        rows = [source, unused, empty]
+        self.assertEqual(keyword_popups(rows, rows)["A"]["definition"], "Gain Fire damage.")
+        self.assertEqual(
+            keyword_popups(rows, rows, [localized, dict(localized, Id="B"), empty]),
+            {"A": {"term": "符文", "definition": "火焰\n伤害"}},
+        )
+        with self.assertRaises(ValueError):
+            keyword_popups([source], [dict(source, Definition="Different")], [localized])
+        with self.assertRaises(ValueError):
+            keyword_popups([source], [source], [dict(localized, Id="Other")])
+        with self.assertRaises(ValueError):
+            keyword_popups(rows, rows, [localized])
+        conflicting = [source, dict(source, Id="a")]
+        with self.assertRaises(ValueError):
+            keyword_popups(conflicting, conflicting)
+
+    def test_affinity_labels_share_ordered_bonuses_and_native_units(self):
+        choice = {"tag": 4, "stats": [["life", 60], ["regen", 120]]}
+        game = {"affinities": {"tags": {"life": 4}, "choices": {"selection": {"7": choice}}}}
+        labels = [
+            {
+                "ids": ["selection"],
+                "branches": [
+                    {"conditions": [key], "template": text}
+                    for key, text in [("#", "{0}"), ("7", "甲"), ("7", "舊")]
+                ],
+            }
+        ]
+        loc = {
+            "csd": [
+                {"ids": ["life"], "branches": [{"conditions": ["#"], "template": "{0:+d} [Life|生命]"}]},
+                {
+                    "ids": ["regen"],
+                    "branches": [{"conditions": ["1|#"], "template": "{0}%", "units": [[60, 0]]}],
+                },
+            ]
+        }
+        self.assertEqual(
+            affinity_bonuses(game, loc, labels),
+            [{"labels": ["甲", "舊"], "tag": "life", "bonuses": ["+60 生命", "2%"]}],
+        )
+        with self.assertRaises(ValueError):
+            affinity_bonuses(game, loc, [])
+        loc["csd"].pop()
+        with self.assertRaises(ValueError):
+            affinity_bonuses(game, loc, labels)
+
     def test_ui_roll_indices_follow_english_order(self):
         self.assertEqual(template("{1} to {2}", "{2} 至 {1}"), ("# to #", "{1} 至 {0}"))
         self.assertEqual(template("{:+d} Life", "生命 {:+d}"), ("# life", "生命 {0:+d}"))
         self.assertIsNone(template("{0} to {1}", "{0}"))
+
+    def test_equipment_and_nearby_effects_with_shared_stat_ids_keep_their_own_links(self):
+        def lines(*descriptions):
+            return [
+                {"ids": ["cold_res"], "branches": [{"conditions": ["#"], "template": text}]}
+                for text in descriptions
+            ]
+
+        en = lines(
+            "Nearby Enemies have {0:+d}% to [Cold] Resistance", "{0:+d}% to [Resistances|Cold Resistance]"
+        )
+        cn = lines("周围敌人的[Cold|冰霜]抗性 {0:+d}%", "[Resistances|冰霜抗性] {0:+d}%")
+        localized = templates(en, cn, {})
+        self.assertEqual(localized["#% to cold resistance"], "冰霜抗性 {0:+d}%")
+        self.assertEqual(localized["nearby enemies have #% to cold resistance"], "周围敌人的冰霜抗性 {0:+d}%")
+        self.assertEqual(templates(en, cn[:1], {}), {})
+        self.assertEqual(templates(en[1:], cn, {}), {})
+        self.assertEqual(templates(en[1:], cn[1:] * 2, {}), {"#% to cold resistance": "冰霜抗性 {0:+d}%"})
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()

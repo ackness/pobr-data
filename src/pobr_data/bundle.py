@@ -104,6 +104,9 @@ def verify(archive):
                 loc["meta"] != dict(meta, schema_version=2, lang=lang)
                 or not loc["base_items"]
                 or not loc["csd"]
+                or not loc.get("keywords")
+                or len(loc.get("affinity_bonuses", []))
+                != sum(map(len, game["affinities"]["choices"].values()))
             ):
                 raise ValueError("locale does not match the game")
             if lang != "en":
