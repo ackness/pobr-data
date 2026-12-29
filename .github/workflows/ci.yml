@@ -15,10 +15,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  rust:
+    name: Rust model & pack checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: pobr-data-rust
+          cache-all-crates: true
+      - name: Check native Rust model and pack compiler
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --workspace --locked
+
+  python:
+    name: Hygiene & Python checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,12 +58,8 @@ jobs:
         with:
           version: 0.14.0
           python-version: 3.15.3
-      - name: Check native projections, text joins and pack compiler
+      - name: Check Python projections, text joins and release identity
         run: |
-          rustup toolchain install --no-self-update
-          cargo fmt --all --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo test --workspace --locked
           uv sync --locked --extra cdn
           uv run --locked --no-sync ruff check
           uv run --locked --no-sync ruff format --check
@@ -46,7 +67,7 @@ jobs:
           uv run --locked --no-sync python -I -B -m pobr_data identity
 
   publish:
-    needs: check
+    needs: [rust, python]
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
