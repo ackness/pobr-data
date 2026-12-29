@@ -68,6 +68,7 @@ fn csd_branch(b: &CsdRawBranch, count: usize) -> Option<CsdBranch> {
             "double" => (0.5, 0.),
             "multiply_by_four" => (0.25, 0.),
             "times_twenty" => (0.05, 0.),
+            "multiply_by_one_hundred" => (0.01, 0.),
             "divide_by_two" => (2., 0.),
             "divide_by_three" => (3., 0.),
             "divide_by_four" => (4., 0.),
@@ -78,7 +79,8 @@ fn csd_branch(b: &CsdRawBranch, count: usize) -> Option<CsdBranch> {
             "per_minute_to_per_second" => (60., 0.),
             "divide_by_one_hundred" => (100., 0.),
             "divide_by_one_hundred_and_negate" => (-100., 0.),
-            "milliseconds_to_seconds" => (1000., 0.),
+            "milliseconds_to_seconds" | "divide_by_one_thousand" => (1000., 0.),
+            "divide_by_ten_thousand" => (10000., 0.),
             "add_one" => (1., -1.),
             "subtract_one" => (1., 1.),
             "multiplicative_damage_modifier" => (1., -100.),
@@ -147,7 +149,8 @@ pub(crate) fn collect_csd_records(csd_doc: &CsdDoc, target_lang: Option<&str>) -
     collect_csd_file_records(csd_doc.files.values(), target_lang, false)
 }
 
-/// Compile ordered display-only skill/gem CSD files onto locale packs without altering `GamePack`.
+/// Compile ordered display-only skill/gem CSD files and per-skill CSD files onto locale packs
+/// without altering `GamePack`.
 pub fn compile_skill_csd(locales: &mut [LocalePack], input: &[u8]) -> Result<(), String> {
     let doc: SkillCsdDoc =
         serde_json::from_slice(input).map_err(|e| format!("parse skill_csd: {e}"))?;
@@ -159,6 +162,14 @@ pub fn compile_skill_csd(locales: &mut [LocalePack], input: &[u8]) -> Result<(),
             other => return Err(format!("unsupported skill_csd locale '{other}'")),
         };
         locale.skill_csd = collect_csd_file_records(&doc.files, group, true);
+        locale.specific_skill_csd = doc
+            .specific_files
+            .iter()
+            .filter_map(|(stem, file)| {
+                let records = collect_csd_file_records([file], group, true);
+                (!records.is_empty()).then(|| (stem.clone(), records))
+            })
+            .collect();
     }
     Ok(())
 }
@@ -778,6 +789,8 @@ pub(crate) struct CsdDoc {
 #[derive(Deserialize)]
 struct SkillCsdDoc {
     files: Vec<CsdFile>,
+    #[serde(default)]
+    specific_files: BTreeMap<String, CsdFile>,
 }
 
 #[derive(Deserialize)]

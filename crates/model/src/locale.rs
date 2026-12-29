@@ -32,6 +32,10 @@ pub struct LocalePack {
     /// Display-only skill and gem stat descriptions, kept separate from clipboard `csd`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skill_csd: Vec<CsdRecord>,
+    /// Display-only per-skill stat descriptions from `specific_skill_stat_descriptions/*.csd`,
+    /// keyed by relative stem (e.g. `"abyssal_pact"` or `"ball_lightning/statset_1"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub specific_skill_csd: BTreeMap<String, Vec<CsdRecord>>,
 }
 
 impl LocalePack {
