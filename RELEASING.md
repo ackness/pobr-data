@@ -1,6 +1,6 @@
 # Build and publish a runtime
 
-The first release is [`data/1.0.1.2.2-1`](https://github.com/ackness/pobr-data/releases/tag/data%2F1.0.1.2.2-1). Every published revision is immutable. Increment the revision for a correction, including a text or image correction. Start at revision 1 for a new client patch.
+The first release is [`data/1.0.1.2.2-1`](https://github.com/ackness/pobr-data/releases/tag/data%2F1.0.1.2.2-1). Every published revision is immutable. Increment the revision for a correction, including a text or image correction. Start at revision 1 for a new client patch. `ackness/pobr-data` is the sole active data producer; the legacy `ackness/repoe` and `ackness/poe2-zh-cn-stats` repositories have been migrated here and are retired (no longer used or maintained).
 
 ## Set up
 
@@ -30,7 +30,7 @@ Complete the following inputs locally. The build rechecks every digest. A mainta
 | `china/Data/` | Paired default and Simplified Chinese tables, including `KeywordPopups.datc64`, plus stat descriptions listed in [china.json](inputs/china.json). Keep native relative paths. |
 | `international/stats.json` | Anonymous snapshot of [GGG trade2 stats](https://www.pathofexile.com/api/trade2/data/stats) |
 | `china/stats.json` | Anonymous snapshot of [Tencent trade2 stats](https://poe.game.qq.com/api/trade2/data/stats) |
-| `art.zip` | For this patch use the [verified atlas](https://github.com/ackness/repoe/releases/tag/art%2F1.0.1.2.2-1) pinned in [release.json](inputs/release.json) |
+| `art.zip` | For this patch use the frozen historical [verified atlas](https://github.com/ackness/repoe/releases/tag/art%2F1.0.1.2.2-1) pinned in [release.json](inputs/release.json) (from the retired, unmaintained `ackness/repoe` repository) |
 
 Only use anonymous public static endpoints. Stop on HTTP 403, 429 or challenges. Never include requests, cookies, account identifiers, raw client files or acquisition paths in commits or release attachments.
 
