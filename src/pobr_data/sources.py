@@ -25,6 +25,8 @@ SKILL_DESCRIPTIONS = (
     "Data/StatDescriptions/active_skill_gem_stat_descriptions.csd",
     "Data/StatDescriptions/skill_stat_descriptions.csd",
 )
+SPECIFIC_SKILL_PREFIX = "Data/StatDescriptions/specific_skill_stat_descriptions/"
+SPECIFIC_SKILL_STEM = re.compile(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)*")
 
 
 def document(name):
@@ -58,13 +60,27 @@ def validate_locks():
     ):
         raise ValueError("invalid client identity")
     layout = document("layout")
-    expected_csd = ITEM_DESCRIPTIONS | set(SKILL_DESCRIPTIONS)
+    base_csd = ITEM_DESCRIPTIONS | set(SKILL_DESCRIPTIONS)
+    specific_csd = {}
     for realm in ("international", "china"):
         pins = document(realm)
         if realm == "international" and not all(f"Data/Balance/{name}.datc64" in pins for name in layout):
             raise ValueError("missing international table")
-        if {name for name in pins if name.endswith(".csd")} != expected_csd:
+        csd_names = {name for name in pins if name.endswith(".csd")}
+        if not base_csd <= csd_names:
+            raise ValueError(f"missing {realm} CSD locks")
+        extra_csd = csd_names - base_csd
+        if not extra_csd or any(
+            not name.startswith(SPECIFIC_SKILL_PREFIX)
+            or not SPECIFIC_SKILL_STEM.fullmatch(
+                name.removeprefix(SPECIFIC_SKILL_PREFIX).removesuffix(".csd")
+            )
+            for name in extra_csd
+        ):
             raise ValueError(f"unexpected {realm} CSD lock set")
+        if any(name.startswith(SPECIFIC_SKILL_PREFIX) and not name.endswith(".csd") for name in pins):
+            raise ValueError(f"unexpected {realm} specific skill resource")
+        specific_csd[realm] = extra_csd
         for name, pin in pins.items():
             for path in (name, pin.get("bundle", name)):
                 if (
@@ -75,6 +91,8 @@ def validate_locks():
                     raise ValueError("invalid resource path")
             if not re.fullmatch("[0-9a-f]{64}", pin["sha256"]) or not 0 < pin["bytes"] <= 64 * 1024**2:
                 raise ValueError("invalid resource pin")
+    if specific_csd["international"] != specific_csd["china"]:
+        raise ValueError("mismatched specific skill CSD lock sets")
     return release
 
 
@@ -82,7 +100,7 @@ def project(root):
     """Keep translated strings outside the international numerical input."""
     release = validate_locks()
     layout = document("layout")
-    tables, files, skill_files = {}, {}, {}
+    tables, files, skill_files, specific_skill_files = {}, {}, {}, {}
     languages = (None, "Simplified Chinese", "Traditional Chinese")
     for name, pin in document("international").items():
         if "Traditional Chinese/" in name:
@@ -95,6 +113,8 @@ def project(root):
             files[name] = native.descriptions(data, languages)
         elif name in SKILL_DESCRIPTIONS:
             skill_files[name] = native.descriptions(data, languages)
+        elif name.startswith(SPECIFIC_SKILL_PREFIX):
+            specific_skill_files[name] = native.descriptions(data, languages)
         elif name == "Metadata/PassiveSkillGraph.psg":
             graph = data
     source = {
@@ -105,7 +125,7 @@ def project(root):
     source["Graph"] = native.passives(graph, tables)
     source["Descriptions"] = {"files": files}
     source["Tree"] = json.loads(locked(root, "tree.json", release["tree"]))
-    return tables, {"game_patch": release["game_patch"], "tables": source}, skill_files
+    return tables, {"game_patch": release["game_patch"], "tables": source}, skill_files, specific_skill_files
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

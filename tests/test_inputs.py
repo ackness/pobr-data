@@ -5,6 +5,7 @@ import json
 import struct
 import unittest
 import zipfile
+from unittest.mock import patch
 
 from pobr_data.bundle import LOCALE_GROUPS, LOCALES, identity, verify
 from pobr_data.locale import (
@@ -19,7 +20,7 @@ from pobr_data.locale import (
     templates,
 )
 from pobr_data.native import descriptions, table
-from pobr_data.sources import check, digest, document
+from pobr_data.sources import SPECIFIC_SKILL_PREFIX, check, digest, document, validate_locks
 
 
 class Inputs(unittest.TestCase):
@@ -28,6 +29,50 @@ class Inputs(unittest.TestCase):
         self.assertEqual(asset, f"pobr-runtime-{tag.removeprefix('data/')}.zip")
         with self.assertRaises(ValueError):
             check(b"same length", {"bytes": 11, "sha256": digest(b"wrong bytes")})
+
+    def test_validate_locks_enforces_specific_skill_csd_parity(self):
+        docs = {name: document(name) for name in ("release", "layout", "international", "china")}
+        sample = SPECIFIC_SKILL_PREFIX + "abyssal_pact.csd"
+        bad_stem = SPECIFIC_SKILL_PREFIX + "../escape.csd"
+        pin = {
+            "bundle": "Folders/data/00/statdescriptions.bundle.bin",
+            "offset": 0,
+            "bytes": 1,
+            "sha256": "a" * 64,
+        }
+        cases = [
+            # Mismatched specific CSD lock sets between realms
+            {**docs, "china": {k: v for k, v in docs["china"].items() if k != sample}},
+            # Empty specific CSD set in both realms
+            {
+                **docs,
+                "international": {
+                    k: v for k, v in docs["international"].items() if not k.startswith(SPECIFIC_SKILL_PREFIX)
+                },
+                "china": {k: v for k, v in docs["china"].items() if not k.startswith(SPECIFIC_SKILL_PREFIX)},
+            },
+            # Unexpected top-level CSD file
+            {
+                **docs,
+                "international": {**docs["international"], "Data/StatDescriptions/unknown.csd": pin},
+                "china": {
+                    **docs["china"],
+                    "Data/StatDescriptions/unknown.csd": {"bytes": 1, "sha256": "a" * 64},
+                },
+            },
+            # Invalid stem under specific skill prefix
+            {
+                **docs,
+                "international": {**docs["international"], bad_stem: pin},
+                "china": {**docs["china"], bad_stem: {"bytes": 1, "sha256": "a" * 64}},
+            },
+        ]
+        for mutated in cases:
+            with (
+                patch("pobr_data.sources.document", side_effect=mutated.__getitem__),
+                self.assertRaises(ValueError),
+            ):
+                validate_locks()
 
     def test_dat_relative_offsets(self):
         schema = {"width": 24, "fields": {"Name": [0, "string"], "Tags": [8, "i32[]"]}}
@@ -206,7 +251,9 @@ class Inputs(unittest.TestCase):
             "sheets": {"a": {"file": sheet, "url": "/data/art/" + sheet, "bytes": 1, "sha256": digest(b"a")}},
         }
 
-        def archive(help_langs, skill_langs=(), *, skill_override=None):
+        def archive(
+            help_langs, skill_langs=(), specific_langs=(), *, skill_override=None, specific_override=None
+        ):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("art/manifest.json", json.dumps(art))
@@ -240,6 +287,20 @@ class Inputs(unittest.TestCase):
                                 }
                             ]
                         )
+                    if lang in specific_langs:
+                        loc["specific_skill_csd"] = (
+                            specific_override(lang)
+                            if specific_override
+                            else {
+                                "ball_lightning/statset_1": [
+                                    {
+                                        "ids": ["specific_stat"],
+                                        "lang": LOCALE_GROUPS[lang],
+                                        "branches": [{"conditions": ["#"], "template": "Specific {0}"}],
+                                    }
+                                ]
+                            }
+                        )
                     z.writestr(f"locale-{lang}.json", json.dumps(loc))
                     if lang != "en":
                         z.writestr(f"display-{lang}.json", '{"templates":{"a":"b"}}')
@@ -247,15 +308,20 @@ class Inputs(unittest.TestCase):
 
         self.assertEqual(verify(archive([])), meta)
         self.assertEqual(verify(archive(LOCALES)), meta)
-        self.assertEqual(verify(archive(LOCALES, LOCALES), current=True), meta)
+        self.assertEqual(verify(archive(LOCALES, LOCALES)), meta)
+        self.assertEqual(verify(archive(LOCALES, LOCALES, LOCALES), current=True), meta)
         with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive([]), current=True)
         with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive(LOCALES), current=True)
+        with self.assertRaisesRegex(ValueError, "specific"):
+            verify(archive(LOCALES, LOCALES), current=True)
         with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive(["zh-TW"]))
         with self.assertRaisesRegex(ValueError, "skill"):
             verify(archive(LOCALES, ["en"]))
+        with self.assertRaisesRegex(ValueError, "specific"):
+            verify(archive(LOCALES, LOCALES, ["en"]))
         for bad in (
             lambda _lang: [],
             lambda lang: [{"ids": ["s"], "lang": LOCALE_GROUPS[lang], "branches": []}],
@@ -278,7 +344,46 @@ class Inputs(unittest.TestCase):
             ],
         ):
             with self.assertRaisesRegex(ValueError, "skill"):
-                verify(archive(LOCALES, LOCALES, skill_override=bad), current=True)
+                verify(archive(LOCALES, LOCALES, LOCALES, skill_override=bad), current=True)
+        for bad_specific in (
+            lambda _lang: {},
+            lambda _lang: [],
+            lambda lang: {
+                "../escape": [
+                    {
+                        "ids": ["s"],
+                        "lang": LOCALE_GROUPS[lang],
+                        "branches": [{"conditions": ["#"], "template": "x"}],
+                    }
+                ]
+            },
+            lambda lang: {
+                "/leading": [
+                    {
+                        "ids": ["s"],
+                        "lang": LOCALE_GROUPS[lang],
+                        "branches": [{"conditions": ["#"], "template": "x"}],
+                    }
+                ]
+            },
+            lambda lang: {
+                "UpperCase": [
+                    {
+                        "ids": ["s"],
+                        "lang": LOCALE_GROUPS[lang],
+                        "branches": [{"conditions": ["#"], "template": "x"}],
+                    }
+                ]
+            },
+            lambda _lang: {"abyssal_pact": []},
+            lambda _lang: {
+                "abyssal_pact": [
+                    {"ids": ["s"], "lang": "Wrong", "branches": [{"conditions": ["#"], "template": "x"}]}
+                ]
+            },
+        ):
+            with self.assertRaisesRegex(ValueError, "specific"):
+                verify(archive(LOCALES, LOCALES, LOCALES, specific_override=bad_specific), current=True)
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()

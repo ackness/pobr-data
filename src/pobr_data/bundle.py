@@ -11,7 +11,17 @@ from pathlib import Path
 
 from .crafting import build_crafting
 from .locale import compile_locales, description_origins, supplement, write
-from .sources import SKILL_DESCRIPTIONS, check, digest, document, locked, project, validate_locks
+from .sources import (
+    SKILL_DESCRIPTIONS,
+    SPECIFIC_SKILL_PREFIX,
+    SPECIFIC_SKILL_STEM,
+    check,
+    digest,
+    document,
+    locked,
+    project,
+    validate_locks,
+)
 
 LOCALES = ("en", "zh-CN", "zh-TW")
 LOCALE_GROUPS = {"en": None, "zh-CN": "Simplified Chinese", "zh-TW": "Traditional Chinese"}
@@ -105,6 +115,17 @@ def _valid_skill_csd(records, expected_lang):
     return True
 
 
+def _valid_specific_skill_csd(mapping, expected_lang):
+    if not isinstance(mapping, dict) or not mapping:
+        return False
+    return all(
+        isinstance(stem, str)
+        and SPECIFIC_SKILL_STEM.fullmatch(stem) is not None
+        and _valid_skill_csd(records, expected_lang)
+        for stem, records in mapping.items()
+    )
+
+
 def verify(archive, *, current=False):
     release = validate_locks()
     with zipfile.ZipFile(archive) as z:
@@ -151,10 +172,12 @@ def verify(archive, *, current=False):
             raise ValueError("wrong pack identity")
         if read("ui-catalog.json")["meta"] != dict(meta, schema_version=1):
             raise ValueError("catalog does not match the game")
-        # Schema 2 predates item help and skill descriptions. A current release always needs
-        # both, and partial locale sets are invalid even in a standalone schema check.
+        # Schema 2 predates item help, skill descriptions and specific skill descriptions.
+        # A current release always needs all three, and partial locale sets are invalid even
+        # in a standalone schema check.
         help_locales = 0
         skill_csd_locales = 0
+        specific_skill_csd_locales = 0
         for lang in LOCALES:
             loc = read(f"locale-{lang}.json")
             if (
@@ -173,6 +196,10 @@ def verify(archive, *, current=False):
                 if not _valid_skill_csd(loc["skill_csd"], LOCALE_GROUPS[lang]):
                     raise ValueError(f"invalid skill descriptions in locale {lang}")
                 skill_csd_locales += 1
+            if "specific_skill_csd" in loc:
+                if not _valid_specific_skill_csd(loc["specific_skill_csd"], LOCALE_GROUPS[lang]):
+                    raise ValueError(f"invalid specific skill descriptions in locale {lang}")
+                specific_skill_csd_locales += 1
             if lang != "en":
                 display = read(f"display-{lang}.json")
                 if not all(display.values()) or any(
@@ -183,6 +210,8 @@ def verify(archive, *, current=False):
             raise ValueError("missing item help in one or more locales")
         if (current or skill_csd_locales) and skill_csd_locales != len(LOCALES):
             raise ValueError("missing skill descriptions in one or more locales")
+        if (current or specific_skill_csd_locales) and specific_skill_csd_locales != len(LOCALES):
+            raise ValueError("missing specific skill descriptions in one or more locales")
         if not read("socketables.json")["items"] or not read("craft-mods.json")["pools"]:
             raise ValueError("missing crafting data")
         return meta
@@ -198,14 +227,24 @@ def build(root, dest):
         projection = staging / "projection.json"
         skill_projection = staging / "skill-descriptions.json"
         out = staging / "runtime"
-        tables, source, skill_files = project(root)
+        tables, source, skill_files, specific_skill_files = project(root)
         files = source["tables"]["Descriptions"]["files"]
         supplement(files, root)
         supplement(skill_files, root)
+        supplement(specific_skill_files, root)
         origins = description_origins(files)
         write(projection, source)
-        write(skill_projection, {"files": [skill_files[name] for name in SKILL_DESCRIPTIONS]})
-        del source, files, skill_files
+        write(
+            skill_projection,
+            {
+                "files": [skill_files[name] for name in SKILL_DESCRIPTIONS],
+                "specific_files": {
+                    name.removeprefix(SPECIFIC_SKILL_PREFIX).removesuffix(".csd"): doc
+                    for name, doc in sorted(specific_skill_files.items())
+                },
+            },
+        )
+        del source, files, skill_files, specific_skill_files
         subprocess.run(["target/release/pobr-pack", projection, out, skill_projection], check=True)
         locales = compile_locales(root, tables, out, origins)
         build_crafting(tables, out, locales)

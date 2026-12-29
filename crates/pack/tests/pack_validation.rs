@@ -304,7 +304,55 @@ fn skill_csd_stays_isolated_from_game_pack_preserves_order_and_units() {
                     }
                 ]
             }
-        ]
+        ],
+        "specific_files": {
+            "abyssal_pact": {
+                "records": [
+                    {
+                        "kind": "description",
+                        "ids": ["stored_duration"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "Maximum more Duration@{0}%", "quantifier_tokens_raw": ["multiply_by_one_hundred", "1", "canonical_line"]}]},
+                            {"declared_language": "Simplified Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "最大额外持续时间@{0}%", "quantifier_tokens_raw": ["multiply_by_one_hundred", "1", "canonical_line"]}]},
+                            {"declared_language": "Traditional Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "最大額外持續時間@{0}%", "quantifier_tokens_raw": ["multiply_by_one_hundred", "1", "canonical_line"]}]}
+                        ]
+                    }
+                ]
+            },
+            "ball_lightning/statset_1": {
+                "records": [
+                    {
+                        "kind": "description",
+                        "ids": ["remnant_recover"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "Recover {0}% of maximum Life", "quantifier_tokens_raw": ["divide_by_ten_thousand_1dp", "1"]}]},
+                            {"declared_language": "Simplified Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "恢复 {0}% 最大生命", "quantifier_tokens_raw": ["divide_by_ten_thousand_1dp", "1"]}]},
+                            {"declared_language": "Traditional Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "恢復 {0}% 最大生命", "quantifier_tokens_raw": ["divide_by_ten_thousand_1dp", "1"]}]}
+                        ]
+                    },
+                    {
+                        "kind": "description",
+                        "ids": ["raven_interval"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "Raven gain time@{0}s", "quantifier_tokens_raw": ["divide_by_one_thousand", "1"]}]},
+                            {"declared_language": "Simplified Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "乌鸦获取间隔@{0}秒", "quantifier_tokens_raw": ["divide_by_one_thousand", "1"]}]},
+                            {"declared_language": "Traditional Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "烏鴉獲取間隔@{0}秒", "quantifier_tokens_raw": ["divide_by_one_thousand", "1"]}]}
+                        ]
+                    }
+                ]
+            },
+            "blade_vortex/statset_1": {
+                "records": [
+                    {
+                        "kind": "description",
+                        "ids": ["blade_orbit_degrees"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "Blade orbit interval@{0}s", "quantifier_tokens_raw": ["degrees_per_second_to_degrees_2dp_if_required", "1"]}]}
+                        ]
+                    }
+                ]
+            }
+        }
     }))
     .unwrap();
 
@@ -324,20 +372,45 @@ fn skill_csd_stays_isolated_from_game_pack_preserves_order_and_units() {
     assert_eq!(en.skill_csd[2].ids, vec!["cone_distance"]);
     assert_eq!(en.skill_csd[2].branches[0].units, vec![[0.25, 0.0]]);
 
-    // Round-trip through LocalePack JSON validation with and without skill_csd.
+    assert_eq!(en.specific_skill_csd.len(), 2);
+    assert!(!en.specific_skill_csd.contains_key("blade_vortex/statset_1"));
+    assert_eq!(
+        en.specific_skill_csd["abyssal_pact"][0].branches[0].units,
+        vec![[0.01, 0.0]]
+    );
+    assert_eq!(
+        en.specific_skill_csd["ball_lightning/statset_1"][0].branches[0].units,
+        vec![[10000.0, 0.0]]
+    );
+    assert_eq!(
+        en.specific_skill_csd["ball_lightning/statset_1"][1].branches[0].units,
+        vec![[1000.0, 0.0]]
+    );
+    for lang in ["zh-CN", "zh-TW"] {
+        let loc = locales.iter().find(|l| l.meta.lang == lang).unwrap();
+        assert_eq!(loc.specific_skill_csd.len(), 2);
+        assert!(loc.specific_skill_csd.contains_key("abyssal_pact"));
+        assert!(
+            loc.specific_skill_csd
+                .contains_key("ball_lightning/statset_1")
+        );
+    }
+
+    // Round-trip through LocalePack JSON validation with and without skill_csd / specific_skill_csd.
     let parsed =
         pobr_data_model::LocalePack::from_json_slice(&serde_json::to_vec(en).unwrap()).unwrap();
     assert_eq!(parsed.skill_csd, en.skill_csd);
+    assert_eq!(parsed.specific_skill_csd, en.specific_skill_csd);
     let mut legacy = en.clone();
     legacy.skill_csd.clear();
+    legacy.specific_skill_csd.clear();
     let legacy_json = serde_json::to_string(&legacy).unwrap();
     assert!(!legacy_json.contains("skill_csd"));
-    assert!(
-        pobr_data_model::LocalePack::from_json_slice(legacy_json.as_bytes())
-            .unwrap()
-            .skill_csd
-            .is_empty()
-    );
+    assert!(!legacy_json.contains("specific_skill_csd"));
+    let legacy_parsed =
+        pobr_data_model::LocalePack::from_json_slice(legacy_json.as_bytes()).unwrap();
+    assert!(legacy_parsed.skill_csd.is_empty());
+    assert!(legacy_parsed.specific_skill_csd.is_empty());
 
     // Reject unknown locale codes fail-closed.
     let mut unknown = en.clone();

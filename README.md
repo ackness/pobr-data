@@ -41,6 +41,8 @@ Revision 2 accepts [46 older Traditional Chinese Affinity labels](inputs/rc1-zh-
 
 The optional `skill_csd` array in each `locale-{en,zh-CN,zh-TW}.json` carries display-only skill and gem stat descriptions compiled from `meta_gem_stat_descriptions.csd`, `gem_stat_descriptions.csd`, `active_skill_gem_stat_descriptions.csd` and `skill_stat_descriptions.csd` in that contextual-to-general order. It uses the same record shape as `csd`, stays out of `game-pack.json` and clipboard decoding, and preserves native client template text including PoE2's `label@value` separator.
 
+The optional `specific_skill_csd` object in each `locale-{en,zh-CN,zh-TW}.json` maps relative stems under `Data/StatDescriptions/specific_skill_stat_descriptions/` (such as `abyssal_pact` or `ball_lightning/statset_1`) to display-only per-skill `CsdRecord` arrays compiled with the same record shape and fail-closed unit rules, staying out of `game-pack.json` and clipboard decoding.
+
 ## Sources and boundaries
 
 - [International client lock](inputs/international.json) pins byte ranges in GGG's patch CDN, a subset of DAT columns, native item and skill descriptions and the default passive graph. [GGG's tree export](https://github.com/grindinggear/poe2-skilltree-export) supplies coordinates and display metadata.
