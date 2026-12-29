@@ -66,6 +66,7 @@ fn csd_branch(b: &CsdRawBranch, count: usize) -> Option<CsdBranch> {
             "negate" => (-1., 0.),
             "negate_and_double" => (-0.5, 0.),
             "double" => (0.5, 0.),
+            "multiply_by_four" => (0.25, 0.),
             "times_twenty" => (0.05, 0.),
             "divide_by_two" => (2., 0.),
             "divide_by_three" => (3., 0.),
@@ -80,6 +81,7 @@ fn csd_branch(b: &CsdRawBranch, count: usize) -> Option<CsdBranch> {
             "milliseconds_to_seconds" => (1000., 0.),
             "add_one" => (1., -1.),
             "subtract_one" => (1., 1.),
+            "multiplicative_damage_modifier" => (1., -100.),
             "plus_two_hundred" => (1., -200.),
             "canonical_stat"
             | "affliction_reward_type"
@@ -107,9 +109,13 @@ fn csd_branch(b: &CsdRawBranch, count: usize) -> Option<CsdBranch> {
     })
 }
 
-pub(crate) fn collect_csd_records(csd_doc: &CsdDoc, target_lang: Option<&str>) -> Vec<CsdRecord> {
+fn collect_csd_file_records<'a>(
+    files: impl IntoIterator<Item = &'a CsdFile>,
+    target_lang: Option<&str>,
+    skip_empty: bool,
+) -> Vec<CsdRecord> {
     let mut csd = Vec::new();
-    for file_obj in csd_doc.files.values() {
+    for file_obj in files {
         for rec in &file_obj.records {
             if rec.kind != "description" || rec.ids.is_empty() {
                 continue;
@@ -118,19 +124,43 @@ pub(crate) fn collect_csd_records(csd_doc: &CsdDoc, target_lang: Option<&str>) -
                 if group.lang.as_deref() != target_lang {
                     continue;
                 }
+                let branches: Vec<_> = group
+                    .branches
+                    .iter()
+                    .filter_map(|b| csd_branch(b, rec.ids.len()))
+                    .collect();
+                if skip_empty && branches.is_empty() {
+                    continue;
+                }
                 csd.push(CsdRecord {
                     ids: rec.ids.clone(),
                     lang: group.lang.clone(),
-                    branches: group
-                        .branches
-                        .iter()
-                        .filter_map(|b| csd_branch(b, rec.ids.len()))
-                        .collect(),
+                    branches,
                 });
             }
         }
     }
     csd
+}
+
+pub(crate) fn collect_csd_records(csd_doc: &CsdDoc, target_lang: Option<&str>) -> Vec<CsdRecord> {
+    collect_csd_file_records(csd_doc.files.values(), target_lang, false)
+}
+
+/// Compile ordered display-only skill/gem CSD files onto locale packs without altering `GamePack`.
+pub fn compile_skill_csd(locales: &mut [LocalePack], input: &[u8]) -> Result<(), String> {
+    let doc: SkillCsdDoc =
+        serde_json::from_slice(input).map_err(|e| format!("parse skill_csd: {e}"))?;
+    for locale in locales {
+        let group = match locale.meta.lang.as_str() {
+            "en" => None,
+            "zh-CN" => Some("Simplified Chinese"),
+            "zh-TW" => Some("Traditional Chinese"),
+            other => return Err(format!("unsupported skill_csd locale '{other}'")),
+        };
+        locale.skill_csd = collect_csd_file_records(&doc.files, group, true);
+    }
+    Ok(())
 }
 
 pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), String> {
@@ -743,6 +773,11 @@ struct StatSetRow {
 #[derive(Deserialize)]
 pub(crate) struct CsdDoc {
     pub(crate) files: BTreeMap<String, CsdFile>,
+}
+
+#[derive(Deserialize)]
+struct SkillCsdDoc {
+    files: Vec<CsdFile>,
 }
 
 #[derive(Deserialize)]

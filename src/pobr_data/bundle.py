@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import re
 import subprocess
 import tempfile
@@ -10,9 +11,10 @@ from pathlib import Path
 
 from .crafting import build_crafting
 from .locale import compile_locales, description_origins, supplement, write
-from .sources import check, digest, document, locked, project, validate_locks
+from .sources import SKILL_DESCRIPTIONS, check, digest, document, locked, project, validate_locks
 
 LOCALES = ("en", "zh-CN", "zh-TW")
+LOCALE_GROUPS = {"en": None, "zh-CN": "Simplified Chinese", "zh-TW": "Traditional Chinese"}
 FILES = {
     "game-pack.json",
     "ui-catalog.json",
@@ -50,6 +52,57 @@ def atlas(root, out):
             (out / name).write_bytes(check(z.read(name), sheet))
             sheet["url"] = "/data/art/" + name
         write(out / "manifest.json", doc)
+
+
+def _valid_skill_csd_branch(branch, count):
+    if not isinstance(branch, dict):
+        return False
+    conditions = branch.get("conditions")
+    if (
+        not isinstance(conditions, list)
+        or len(conditions) != count
+        or not all(isinstance(c, str) for c in conditions)
+        or not isinstance(branch.get("template"), str)
+    ):
+        return False
+    if "units" not in branch:
+        return True
+    units = branch["units"]
+    return (
+        isinstance(units, list)
+        and len(units) == count
+        and all(
+            isinstance(pair, list)
+            and len(pair) == 2
+            and all(
+                isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) for n in pair
+            )
+            and pair[0] != 0
+            for pair in units
+        )
+    )
+
+
+def _valid_skill_csd(records, expected_lang):
+    if not isinstance(records, list) or not records:
+        return False
+    for record in records:
+        if not isinstance(record, dict):
+            return False
+        ids = record.get("ids")
+        branches = record.get("branches")
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(s, str) and s for s in ids)
+            or record.get("lang") != expected_lang
+            or not isinstance(branches, list)
+            or not branches
+            or not all(_valid_skill_csd_branch(b, len(ids)) for b in branches)
+            or not any(b["template"].strip() for b in branches)
+        ):
+            return False
+    return True
 
 
 def verify(archive, *, current=False):
@@ -98,9 +151,10 @@ def verify(archive, *, current=False):
             raise ValueError("wrong pack identity")
         if read("ui-catalog.json")["meta"] != dict(meta, schema_version=1):
             raise ValueError("catalog does not match the game")
-        # Schema 2 predates item help. A current release always needs it, and mixed
-        # old/new locale sets are invalid even in a standalone schema check.
+        # Schema 2 predates item help and skill descriptions. A current release always needs
+        # both, and partial locale sets are invalid even in a standalone schema check.
         help_locales = 0
+        skill_csd_locales = 0
         for lang in LOCALES:
             loc = read(f"locale-{lang}.json")
             if (
@@ -115,6 +169,10 @@ def verify(archive, *, current=False):
                 if not loc.get("keywords") or not bonuses or len(bonuses) != sum(map(len, choices.values())):
                     raise ValueError(f"incomplete item help in locale {lang}")
                 help_locales += 1
+            if "skill_csd" in loc:
+                if not _valid_skill_csd(loc["skill_csd"], LOCALE_GROUPS[lang]):
+                    raise ValueError(f"invalid skill descriptions in locale {lang}")
+                skill_csd_locales += 1
             if lang != "en":
                 display = read(f"display-{lang}.json")
                 if not all(display.values()) or any(
@@ -123,6 +181,8 @@ def verify(archive, *, current=False):
                     raise ValueError("missing or unresolved translations")
         if (current or help_locales) and help_locales != len(LOCALES):
             raise ValueError("missing item help in one or more locales")
+        if (current or skill_csd_locales) and skill_csd_locales != len(LOCALES):
+            raise ValueError("missing skill descriptions in one or more locales")
         if not read("socketables.json")["items"] or not read("craft-mods.json")["pools"]:
             raise ValueError("missing crafting data")
         return meta
@@ -135,14 +195,18 @@ def build(root, dest):
     tag, filename = identity()
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         staging = Path(temp)
-        projection, out = staging / "projection.json", staging / "runtime"
-        tables, source = project(root)
+        projection = staging / "projection.json"
+        skill_projection = staging / "skill-descriptions.json"
+        out = staging / "runtime"
+        tables, source, skill_files = project(root)
         files = source["tables"]["Descriptions"]["files"]
         supplement(files, root)
+        supplement(skill_files, root)
         origins = description_origins(files)
         write(projection, source)
-        del source, files
-        subprocess.run(["target/release/pobr-pack", projection, out], check=True)
+        write(skill_projection, {"files": [skill_files[name] for name in SKILL_DESCRIPTIONS]})
+        del source, files, skill_files
+        subprocess.run(["target/release/pobr-pack", projection, out, skill_projection], check=True)
         locales = compile_locales(root, tables, out, origins)
         build_crafting(tables, out, locales)
         atlas(root, out / "art")

@@ -6,7 +6,7 @@ import struct
 import unittest
 import zipfile
 
-from pobr_data.bundle import LOCALES, identity, verify
+from pobr_data.bundle import LOCALE_GROUPS, LOCALES, identity, verify
 from pobr_data.locale import (
     affinity_bonuses,
     description_origins,
@@ -206,7 +206,7 @@ class Inputs(unittest.TestCase):
             "sheets": {"a": {"file": sheet, "url": "/data/art/" + sheet, "bytes": 1, "sha256": digest(b"a")}},
         }
 
-        def archive(languages):
+        def archive(help_langs, skill_langs=(), *, skill_override=None):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("art/manifest.json", json.dumps(art))
@@ -223,10 +223,22 @@ class Inputs(unittest.TestCase):
                         "base_items": {"a": "x"},
                         "csd": [1],
                     }
-                    if lang in languages:
+                    if lang in help_langs:
                         loc.update(
                             keywords={"a": {"term": "A", "definition": "B"}},
                             affinity_bonuses=[{"labels": ["a"], "tag": "life", "bonuses": ["+1"]}],
+                        )
+                    if lang in skill_langs:
+                        loc["skill_csd"] = (
+                            skill_override(lang)
+                            if skill_override
+                            else [
+                                {
+                                    "ids": ["skill_stat"],
+                                    "lang": LOCALE_GROUPS[lang],
+                                    "branches": [{"conditions": ["#"], "template": "Line {0}"}],
+                                }
+                            ]
                         )
                     z.writestr(f"locale-{lang}.json", json.dumps(loc))
                     if lang != "en":
@@ -234,11 +246,39 @@ class Inputs(unittest.TestCase):
             return buf
 
         self.assertEqual(verify(archive([])), meta)
-        self.assertEqual(verify(archive(LOCALES), current=True), meta)
+        self.assertEqual(verify(archive(LOCALES)), meta)
+        self.assertEqual(verify(archive(LOCALES, LOCALES), current=True), meta)
         with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive([]), current=True)
         with self.assertRaisesRegex(ValueError, "locale"):
+            verify(archive(LOCALES), current=True)
+        with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive(["zh-TW"]))
+        with self.assertRaisesRegex(ValueError, "skill"):
+            verify(archive(LOCALES, ["en"]))
+        for bad in (
+            lambda _lang: [],
+            lambda lang: [{"ids": ["s"], "lang": LOCALE_GROUPS[lang], "branches": []}],
+            lambda _lang: [
+                {"ids": ["s"], "lang": "Wrong", "branches": [{"conditions": ["#"], "template": "x"}]}
+            ],
+            lambda lang: [
+                {
+                    "ids": ["s"],
+                    "lang": LOCALE_GROUPS[lang],
+                    "branches": [{"conditions": ["#", "#"], "template": "x"}],
+                }
+            ],
+            lambda lang: [
+                {
+                    "ids": ["s"],
+                    "lang": LOCALE_GROUPS[lang],
+                    "branches": [{"conditions": ["#"], "template": "x", "units": [[0, 0]]}],
+                }
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "skill"):
+                verify(archive(LOCALES, LOCALES, skill_override=bad), current=True)
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()

@@ -21,7 +21,11 @@
   "Data/Balance/Simplified Chinese/PassiveSkills.datc64": {"bytes":6246924,"sha256":"4a89096d5aeff2dd7b5dfdd40c1c59698e7d5b780ed1e2fee9ad6189491f5d4d"},
   "Data/Balance/Simplified Chinese/Words.datc64": {"bytes":497724,"sha256":"269da13b49e20013af4d8f12930fa79f2473d911abfd387f1fc7729d7bbcc319"},
   "Data/Balance/Words.datc64": {"bytes":456430,"sha256":"4c4bcbbcaef358d5c0da007bfb6b725097b042b243b956589ce2eb110669520b"},
+  "Data/StatDescriptions/active_skill_gem_stat_descriptions.csd": {"bytes":916984,"sha256":"b08a08e581e9c65257c7d18ef76e1a3c8ac21f4a939f5574e58e15555aa5f3ec"},
+  "Data/StatDescriptions/gem_stat_descriptions.csd": {"bytes":5623954,"sha256":"c02bf7a103fb24811f3fb27cb335a6a61e8161333bf8f5c8ec903e7ce42a0f9a"},
+  "Data/StatDescriptions/meta_gem_stat_descriptions.csd": {"bytes":132004,"sha256":"828669b4785d721380d36b8b5f4db1c85882072d6a562d66d8c2b85ff9e9a980"},
   "Data/StatDescriptions/passive_skill_aura_stat_descriptions.csd": {"bytes":66066,"sha256":"fc098d54b22f4f187f374cb5828ea485d35e896e81058bd3d566db778c27b03e"},
   "Data/StatDescriptions/passive_skill_stat_descriptions.csd": {"bytes":974274,"sha256":"1b2b493a406960cb8081a4f792e6dd8932638b7672a1c81c6fe5fbe4ef921d4a"},
+  "Data/StatDescriptions/skill_stat_descriptions.csd": {"bytes":6676792,"sha256":"234ec25d9f20032fded0dfc6efe1ee4ed7e20aba25f7dd0cd2868d99df7f4f0b"},
   "Data/StatDescriptions/stat_descriptions.csd": {"bytes":33616160,"sha256":"59268cb8da7aa07d04c782507bdab1793503a1c4bb93f80c8c8c04a0a43a30ae"}
 }
