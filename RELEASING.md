@@ -27,7 +27,7 @@ Complete the following inputs locally. The build rechecks every digest. A mainta
 | Relative path | Origin |
 | --- | --- |
 | `international/Data/`, `international/Metadata/`, `tree.json` | Created by `fetch` |
-| `china/Data/` | Paired default and Simplified Chinese tables, including `KeywordPopups.datc64`, plus item descriptions listed in [china.json](inputs/china.json). Keep native relative paths. |
+| `china/Data/` | Paired default and Simplified Chinese tables, including `KeywordPopups.datc64`, plus stat descriptions listed in [china.json](inputs/china.json). Keep native relative paths. |
 | `international/stats.json` | Anonymous snapshot of [GGG trade2 stats](https://www.pathofexile.com/api/trade2/data/stats) |
 | `china/stats.json` | Anonymous snapshot of [Tencent trade2 stats](https://poe.game.qq.com/api/trade2/data/stats) |
 | `art.zip` | For this patch use the [verified atlas](https://github.com/ackness/repoe/releases/tag/art%2F1.0.1.2.2-1) pinned in [release.json](inputs/release.json) |
@@ -48,7 +48,7 @@ mise run data build .cache/source .cache/replay
 diff -qr dist .cache/replay
 ```
 
-Use `verify --current` for release candidates. The build and publication jobs require the current fields in all three locales. Plain `verify` also accepts older archives for this patch that predate the optional item definitions.
+Use `verify --current` for release candidates. The build and publication jobs require the current fields (item help and `skill_csd`) in all three locales. Plain `verify` also accepts older archives for this patch that predate optional display fields.
 
 The compiler writes a temporary projection and a complete runtime in private staging. It promotes only the verified ZIP and the checksum list to a new destination. Review the printed lock, compare the numerical game data, catalog and CLI results against the last supported application, and record the approved ZIP digest in `inputs/release.json` under `runtime_sha256`. Review the diff, test the application against the candidate and scan the expanded files for secrets before publication.
 

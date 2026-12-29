@@ -11,6 +11,21 @@ from pathlib import Path, PurePosixPath
 
 from . import native
 
+ITEM_DESCRIPTIONS = frozenset(
+    {
+        "Data/StatDescriptions/passive_skill_aura_stat_descriptions.csd",
+        "Data/StatDescriptions/passive_skill_stat_descriptions.csd",
+        "Data/StatDescriptions/stat_descriptions.csd",
+    }
+)
+# Ordered from most contextual to most general so later records win in display indexes.
+SKILL_DESCRIPTIONS = (
+    "Data/StatDescriptions/meta_gem_stat_descriptions.csd",
+    "Data/StatDescriptions/gem_stat_descriptions.csd",
+    "Data/StatDescriptions/active_skill_gem_stat_descriptions.csd",
+    "Data/StatDescriptions/skill_stat_descriptions.csd",
+)
+
 
 def document(name):
     return json.loads(Path("inputs", name + ".json").read_bytes())
@@ -43,10 +58,13 @@ def validate_locks():
     ):
         raise ValueError("invalid client identity")
     layout = document("layout")
+    expected_csd = ITEM_DESCRIPTIONS | set(SKILL_DESCRIPTIONS)
     for realm in ("international", "china"):
         pins = document(realm)
         if realm == "international" and not all(f"Data/Balance/{name}.datc64" in pins for name in layout):
             raise ValueError("missing international table")
+        if {name for name in pins if name.endswith(".csd")} != expected_csd:
+            raise ValueError(f"unexpected {realm} CSD lock set")
         for name, pin in pins.items():
             for path in (name, pin.get("bundle", name)):
                 if (
@@ -64,7 +82,8 @@ def project(root):
     """Keep translated strings outside the international numerical input."""
     release = validate_locks()
     layout = document("layout")
-    tables, files = {}, {}
+    tables, files, skill_files = {}, {}, {}
+    languages = (None, "Simplified Chinese", "Traditional Chinese")
     for name, pin in document("international").items():
         if "Traditional Chinese/" in name:
             continue
@@ -72,8 +91,10 @@ def project(root):
         if name.endswith(".datc64"):
             key = Path(name).stem
             tables[key] = native.table(data, layout[key])
-        elif name.endswith(".csd"):
-            files[name] = native.descriptions(data, (None, "Simplified Chinese", "Traditional Chinese"))
+        elif name in ITEM_DESCRIPTIONS:
+            files[name] = native.descriptions(data, languages)
+        elif name in SKILL_DESCRIPTIONS:
+            skill_files[name] = native.descriptions(data, languages)
         elif name == "Metadata/PassiveSkillGraph.psg":
             graph = data
     source = {
@@ -84,7 +105,7 @@ def project(root):
     source["Graph"] = native.passives(graph, tables)
     source["Descriptions"] = {"files": files}
     source["Tree"] = json.loads(locked(root, "tree.json", release["tree"]))
-    return tables, {"game_patch": release["game_patch"], "tables": source}
+    return tables, {"game_patch": release["game_patch"], "tables": source}, skill_files
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

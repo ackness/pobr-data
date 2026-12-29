@@ -29,6 +29,9 @@ pub struct LocalePack {
     pub active_skills: BTreeMap<String, String>,
     pub ascendancies: BTreeMap<String, String>,
     pub csd: Vec<CsdRecord>,
+    /// Display-only skill and gem stat descriptions, kept separate from clipboard `csd`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_csd: Vec<CsdRecord>,
 }
 
 impl LocalePack {

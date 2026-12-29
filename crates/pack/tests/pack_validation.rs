@@ -234,3 +234,114 @@ fn rejects_partial_buff_templates() {
         &["ArchonElemental", "invalid buff values"],
     );
 }
+
+#[test]
+fn skill_csd_stays_isolated_from_game_pack_preserves_order_and_units() {
+    let constants = game_constants();
+    let item_csd = json!({
+        "files": {
+            "Data/StatDescriptions/stat_descriptions.csd": {
+                "records": [{
+                    "kind": "description",
+                    "ids": ["base_maximum_life"],
+                    "groups": [
+                        {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "{0:+d} to maximum Life", "quantifier_tokens_raw": []}]},
+                        {"declared_language": "Simplified Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "最大生命 {0:+d}", "quantifier_tokens_raw": []}]},
+                        {"declared_language": "Traditional Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "最大生命 {0:+d}", "quantifier_tokens_raw": []}]}
+                    ]
+                }]
+            }
+        }
+    });
+    let raw = inputs(&[
+        ("GameConstants", &constants),
+        ("Descriptions", &item_csd.to_string()),
+    ]);
+    let (pack, mut locales, _) = pobr_pack::compile(&raw).unwrap();
+    let baseline_csd = pack.csd.clone();
+    let baseline_facts = pack.meta.facts_sha256.clone();
+
+    // Contextual gem file first, general skill file second; non-affine branches are dropped fail-closed.
+    let skill_input = serde_json::to_vec(&json!({
+        "files": [
+            {
+                "records": [
+                    {
+                        "kind": "description",
+                        "ids": ["support_damage"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "Supported Skills deal {0}% of Damage", "quantifier_tokens_raw": ["multiplicative_damage_modifier", "1"]}]},
+                            {"declared_language": "Simplified Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "被辅助技能造成 {0}% 伤害", "quantifier_tokens_raw": ["multiplicative_damage_modifier", "1"]}]},
+                            {"declared_language": "Traditional Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "輔助技能造成 {0}% 傷害", "quantifier_tokens_raw": ["multiplicative_damage_modifier", "1"]}]}
+                        ]
+                    },
+                    {
+                        "kind": "description",
+                        "ids": ["nonlinear_stat"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["1|#"], "template_raw": "Every {0}%", "quantifier_tokens_raw": ["one_hundred_divide_by_value", "1"]}]}
+                        ]
+                    }
+                ]
+            },
+            {
+                "records": [
+                    {
+                        "kind": "description",
+                        "ids": ["support_damage"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "Deals {0}% of Damage", "quantifier_tokens_raw": ["multiplicative_damage_modifier", "1"]}]},
+                            {"declared_language": "Simplified Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "造成 {0}% 伤害", "quantifier_tokens_raw": ["multiplicative_damage_modifier", "1"]}]},
+                            {"declared_language": "Traditional Chinese", "branches": [{"condition_tokens_raw": ["#"], "template_raw": "造成 {0}% 傷害", "quantifier_tokens_raw": ["multiplicative_damage_modifier", "1"]}]}
+                        ]
+                    },
+                    {
+                        "kind": "description",
+                        "ids": ["cone_distance"],
+                        "groups": [
+                            {"declared_language": null, "branches": [{"condition_tokens_raw": ["#"], "template_raw": "Cone occurs {0}% farther", "quantifier_tokens_raw": ["multiply_by_four", "1"]}]}
+                        ]
+                    }
+                ]
+            }
+        ]
+    }))
+    .unwrap();
+
+    pobr_pack::compile_skill_csd(&mut locales, &skill_input).unwrap();
+    assert_eq!(pack.csd, baseline_csd);
+    assert_eq!(pack.meta.facts_sha256, baseline_facts);
+
+    let en = locales.iter().find(|l| l.meta.lang == "en").unwrap();
+    assert_eq!(en.csd.len(), 1);
+    assert_eq!(en.skill_csd.len(), 3);
+    assert_eq!(
+        en.skill_csd[0].branches[0].template,
+        "Supported Skills deal {0}% of Damage"
+    );
+    assert_eq!(en.skill_csd[0].branches[0].units, vec![[1.0, -100.0]]);
+    assert_eq!(en.skill_csd[1].branches[0].template, "Deals {0}% of Damage");
+    assert_eq!(en.skill_csd[2].ids, vec!["cone_distance"]);
+    assert_eq!(en.skill_csd[2].branches[0].units, vec![[0.25, 0.0]]);
+
+    // Round-trip through LocalePack JSON validation with and without skill_csd.
+    let parsed =
+        pobr_data_model::LocalePack::from_json_slice(&serde_json::to_vec(en).unwrap()).unwrap();
+    assert_eq!(parsed.skill_csd, en.skill_csd);
+    let mut legacy = en.clone();
+    legacy.skill_csd.clear();
+    let legacy_json = serde_json::to_string(&legacy).unwrap();
+    assert!(!legacy_json.contains("skill_csd"));
+    assert!(
+        pobr_data_model::LocalePack::from_json_slice(legacy_json.as_bytes())
+            .unwrap()
+            .skill_csd
+            .is_empty()
+    );
+
+    // Reject unknown locale codes fail-closed.
+    let mut unknown = en.clone();
+    unknown.meta.lang = "ja".into();
+    let err = pobr_pack::compile_skill_csd(&mut [unknown], &skill_input).unwrap_err();
+    assert!(err.contains("unsupported skill_csd locale"), "{err}");
+}

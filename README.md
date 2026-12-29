@@ -21,7 +21,7 @@ The [Rust model](crates/model) supplies the JSON types and validation used by bo
 | Member | Reader | Purpose |
 | --- | --- | --- |
 | `game-pack.json` | CLI, WASM | International IDs, skill levels, native stats, grants, equipment, passive graph and game constants, schema 18 |
-| `locale-{en,zh-CN,zh-TW}.json` | CLI, WASM, Web | Localized names, clipboard descriptions, keyword definitions and Affinity bonuses, schema 2 |
+| `locale-{en,zh-CN,zh-TW}.json` | CLI, WASM, Web | Localized names, clipboard descriptions, skill descriptions, keyword definitions and Affinity bonuses, schema 2 |
 | `ui-catalog.json` | Web | Skills, classes, ascendancy variants, passive positions, bases and minions, schema 1 |
 | `display-{zh-CN,zh-TW}.json` | Web | Labels, support text and indexed roll templates |
 | `craft-mods.json`, `socketables.json` | Web | Crafting pools, runes and soul cores |
@@ -39,9 +39,11 @@ Each `affinity_bonuses` entry contains the accepted labels, the matching modifie
 
 Revision 2 accepts [46 older Traditional Chinese Affinity labels](inputs/rc1-zh-TW.json) from [PoBR v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) when decoding saved jewel text. For example, `獲得高階雷霆親和` and the client spelling `獲得高階雷鳴親和` select the same Greater Fulmination branch. Only the official client spelling appears in the display dictionary. The aliases carry no stat values.
 
+The optional `skill_csd` array in each `locale-{en,zh-CN,zh-TW}.json` carries display-only skill and gem stat descriptions compiled from `meta_gem_stat_descriptions.csd`, `gem_stat_descriptions.csd`, `active_skill_gem_stat_descriptions.csd` and `skill_stat_descriptions.csd` in that contextual-to-general order. It uses the same record shape as `csd`, stays out of `game-pack.json` and clipboard decoding, and preserves native client template text including PoE2's `label@value` separator.
+
 ## Sources and boundaries
 
-- [International client lock](inputs/international.json) pins byte ranges in GGG's patch CDN, a subset of DAT columns, native item descriptions and the default passive graph. [GGG's tree export](https://github.com/grindinggear/poe2-skilltree-export) supplies coordinates and display metadata.
+- [International client lock](inputs/international.json) pins byte ranges in GGG's patch CDN, a subset of DAT columns, native item and skill descriptions and the default passive graph. [GGG's tree export](https://github.com/grindinggear/poe2-skilltree-export) supplies coordinates and display metadata.
 - [China text lock](inputs/china.json) pins local, same-version Tencent client text. Match native IDs and the corresponding English strings. Supplement missing stat descriptions only when the ordered stat IDs, source branches and units agree. The two official trade catalogs supply display labels by stat ID. Reject malformed or ambiguous joins. Missing labels use the application's language fallback.
 - The international realm supplies every numerical value. The locale describes the player's language. A Simplified Chinese name cannot replace an international stat ID, numeric value or effect.
 - The initial atlas is a checksum-pinned derivative of the official client and GGG tree export prepared by the existing [atlas extractor](https://github.com/ackness/repoe/tree/410a6c9ffbc68954500b19bd1014a106803f6af2). Every sheet is verified and packaged here. This repository does not currently regenerate DDS sprite sheets.

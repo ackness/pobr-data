@@ -61,8 +61,12 @@
   "Data/Balance/WeaponTypes.datc64": {"bundle":"Folders/data/BD/balance.datc64.bundle.bin","offset":3172821,"bytes":25996,"sha256":"7db3e5027e0805cd2dd8624d5ede2e1649a8c79fd7fd0db5a7c9d1a46d7a1d4b"},
   "Data/Balance/WieldableClasses.datc64": {"bundle":"Folders/data/DA/balance.datc64.bundle.bin","offset":9373983,"bytes":12722,"sha256":"808ca72d1c5d91f3996cef3903d66befc3431c0a128f82437f55eb091c1c5860"},
   "Data/Balance/Words.datc64": {"bundle":"Folders/data/6F/statdescriptions.bundle.bin","offset":2535701,"bytes":456430,"sha256":"4c4bcbbcaef358d5c0da007bfb6b725097b042b243b956589ce2eb110669520b"},
+  "Data/StatDescriptions/active_skill_gem_stat_descriptions.csd": {"bundle":"Folders/data/3E/statdescriptions.bundle.bin","offset":889273,"bytes":916970,"sha256":"17b270987d7b9d9c8df92804493e3e9588b37932b4cf6da7e330fb7299205ae8"},
+  "Data/StatDescriptions/gem_stat_descriptions.csd": {"bundle":"Folders/data/25/statdescriptions.bundle.bin","offset":0,"bytes":5636940,"sha256":"5875e21c10ae68eed0f93809639e8668ad967f660c63c20387c998fd757ef82f"},
+  "Data/StatDescriptions/meta_gem_stat_descriptions.csd": {"bundle":"Folders/data/statdescriptions.bundle.bin","offset":849804,"bytes":132004,"sha256":"2aad345cc30261ee8209820726aba493815ab4fc6eb3d461e2df39f49db91538"},
   "Data/StatDescriptions/passive_skill_aura_stat_descriptions.csd": {"bundle":"Folders/data/statdescriptions.bundle.bin","offset":981808,"bytes":66066,"sha256":"fc098d54b22f4f187f374cb5828ea485d35e896e81058bd3d566db778c27b03e"},
   "Data/StatDescriptions/passive_skill_stat_descriptions.csd": {"bundle":"Folders/data/F5/statdescriptions.bundle.bin","offset":0,"bytes":984022,"sha256":"ec2edc59f28e8e41a6c20ee57b3177ea1dbaa6e11b7a4283a5fb66ce7695e585"},
+  "Data/StatDescriptions/skill_stat_descriptions.csd": {"bundle":"Folders/data/4C/statdescriptions.bundle.bin","offset":0,"bytes":6682512,"sha256":"a09c67d092303d0e6fa290150c7c572f4c0ab3fdadee39242b57ee0d383c4409"},
   "Data/StatDescriptions/stat_descriptions.csd": {"bundle":"Folders/data/F5/statdescriptions.bundle.bin","offset":984022,"bytes":33572632,"sha256":"aa1ce0eeb7965cb511f1be421cd2ee67f89365803a464dc71d2b6fb06385744a"},
   "Metadata/PassiveSkillGraph.psg": {"bundle":"Folders/metadata.bundle.bin","offset":68636,"bytes":186371,"sha256":"7a3e60d189c1a56f545c07f85758fdfcace5929b73530898b942cc7053dbf152"}
 }
