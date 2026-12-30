@@ -252,15 +252,35 @@ class Inputs(unittest.TestCase):
         }
 
         def archive(
-            help_langs, skill_langs=(), specific_langs=(), *, skill_override=None, specific_override=None
+            help_langs,
+            skill_langs=(),
+            specific_langs=(),
+            *,
+            skill_override=None,
+            specific_override=None,
+            mods=None,
+            skill_sets=None,
         ):
             buf = io.BytesIO()
+            game_doc = {
+                "meta": meta,
+                "affinities": {"choices": {"a": {"1": {}}}},
+                "mods": [{"id": "IncursionArm3", "affinity_tags": 2}] if mods is None else mods,
+                "skill_sets": (
+                    [
+                        {
+                            "effect_id": "SparkPlayer",
+                            "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                        }
+                    ]
+                    if skill_sets is None
+                    else skill_sets
+                ),
+            }
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("art/manifest.json", json.dumps(art))
                 z.writestr("art/" + sheet, b"a")
-                z.writestr(
-                    "game-pack.json", json.dumps({"meta": meta, "affinities": {"choices": {"a": {"1": {}}}}})
-                )
+                z.writestr("game-pack.json", json.dumps(game_doc))
                 z.writestr("ui-catalog.json", json.dumps({"meta": dict(meta, schema_version=1)}))
                 z.writestr("socketables.json", '{"items":[1]}')
                 z.writestr("craft-mods.json", '{"pools":[1]}')
@@ -384,6 +404,28 @@ class Inputs(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "specific"):
                 verify(archive(LOCALES, LOCALES, LOCALES, specific_override=bad_specific), current=True)
+        # Older archives without mod affinity_tags or alternate_quality_stats still pass plain verify.
+        self.assertEqual(
+            verify(archive(LOCALES, LOCALES, LOCALES, mods=[{"id": "Legacy"}], skill_sets=[{}])), meta
+        )
+        for bad_mods in (
+            [],
+            [{"id": "Legacy"}],
+            [{"id": "ZeroOnly", "affinity_tags": 0}],
+            [{"id": "A", "affinity_tags": 1}, {"id": "B"}],
+            [{"id": "BoolTag", "affinity_tags": True}],
+        ):
+            with self.assertRaisesRegex(ValueError, "affinity_tags"):
+                verify(archive(LOCALES, LOCALES, LOCALES, mods=bad_mods), current=True)
+        for bad_sets in (
+            [],
+            [{"effect_id": "SparkPlayer"}],
+            [{"effect_id": "SparkPlayer", "alternate_quality_stats": []}],
+            [{"effect_id": "SparkPlayer", "alternate_quality_stats": [["", 100]]}],
+            [{"effect_id": "SparkPlayer", "alternate_quality_stats": [["stat", True]]}],
+        ):
+            with self.assertRaisesRegex(ValueError, "alternate_quality_stats"):
+                verify(archive(LOCALES, LOCALES, LOCALES, skill_sets=bad_sets), current=True)
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()

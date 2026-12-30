@@ -20,7 +20,7 @@ The [Rust model](crates/model) supplies the JSON types and validation used by bo
 
 | Member | Reader | Purpose |
 | --- | --- | --- |
-| `game-pack.json` | CLI, WASM | International IDs, skill levels, native stats, grants, equipment, passive graph and game constants, schema 18 |
+| `game-pack.json` | CLI, WASM | International IDs, skill levels, native stats, grants, equipment, passive graph, per-mod Affinity tags, alternate quality stats and game constants, schema 18 |
 | `locale-{en,zh-CN,zh-TW}.json` | CLI, WASM, Web | Localized names, clipboard descriptions, skill descriptions, keyword definitions and Affinity bonuses, schema 2 |
 | `ui-catalog.json` | Web | Skills, classes, ascendancy variants, passive positions, bases and minions, schema 1 |
 | `display-{zh-CN,zh-TW}.json` | Web | Labels, support text and indexed roll templates |

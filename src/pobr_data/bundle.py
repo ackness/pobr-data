@@ -115,6 +115,55 @@ def _valid_skill_csd(records, expected_lang):
     return True
 
 
+def _valid_quality_pairs(pairs):
+    return isinstance(pairs, list) and all(
+        isinstance(pair, list)
+        and len(pair) == 2
+        and isinstance(pair[0], str)
+        and bool(pair[0])
+        and isinstance(pair[1], int)
+        and not isinstance(pair[1], bool)
+        for pair in pairs
+    )
+
+
+def _valid_mod_affinity_tags(mods, *, required):
+    if not isinstance(mods, list):
+        return False
+    seen = 0
+    nonzero = False
+    for mod in mods:
+        if not isinstance(mod, dict):
+            return False
+        if "affinity_tags" not in mod:
+            continue
+        tags = mod["affinity_tags"]
+        if not isinstance(tags, int) or isinstance(tags, bool) or tags < 0 or tags > 0xFFFF_FFFF:
+            return False
+        seen += 1
+        nonzero |= tags != 0
+    if seen and seen != len(mods):
+        return False
+    return not (required and (not mods or seen != len(mods) or not nonzero))
+
+
+def _valid_alternate_quality_stats(skill_sets, *, required):
+    if not isinstance(skill_sets, list):
+        return False
+    populated = 0
+    for skill_set in skill_sets:
+        if not isinstance(skill_set, dict):
+            return False
+        if "alternate_quality_stats" not in skill_set:
+            continue
+        alt = skill_set["alternate_quality_stats"]
+        if not _valid_quality_pairs(alt):
+            return False
+        if alt:
+            populated += 1
+    return not required or populated > 0
+
+
 def _valid_specific_skill_csd(mapping, expected_lang):
     if not isinstance(mapping, dict) or not mapping:
         return False
@@ -170,6 +219,10 @@ def verify(archive, *, current=False):
             or not re.fullmatch("[a-f0-9]{64}", meta["facts_sha256"])
         ):
             raise ValueError("wrong pack identity")
+        if not _valid_mod_affinity_tags(game.get("mods", []), required=current):
+            raise ValueError("invalid or missing mod affinity_tags")
+        if not _valid_alternate_quality_stats(game.get("skill_sets", []), required=current):
+            raise ValueError("invalid or missing alternate_quality_stats")
         if read("ui-catalog.json")["meta"] != dict(meta, schema_version=1):
             raise ValueError("catalog does not match the game")
         # Schema 2 predates item help, skill descriptions and specific skill descriptions.

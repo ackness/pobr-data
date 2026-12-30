@@ -418,3 +418,148 @@ fn skill_csd_stays_isolated_from_game_pack_preserves_order_and_units() {
     let err = pobr_pack::compile_skill_csd(&mut [unknown], &skill_input).unwrap_err();
     assert!(err.contains("unsupported skill_csd locale"), "{err}");
 }
+
+#[test]
+fn projects_mod_affinity_tags_corrupted_implicits_and_alternate_quality_stats() {
+    let constants = game_constants();
+    let stats = r#"{"rows":[
+        {"_row":0,"values":{"Id":"base_maximum_life","IsLocal":false}},
+        {"_row":1,"values":{"Id":"base_cast_speed_+%","IsLocal":false}},
+        {"_row":2,"values":{"Id":"active_skill_base_all_damage_%_to_gain_as_fire","IsLocal":false}},
+        {"_row":3,"values":{"Id":"base_number_of_projectiles","IsLocal":false}}
+    ]}"#;
+    let tags = r#"{"rows":[
+        {"_row":0,"values":{"Id":"life"}},
+        {"_row":1,"values":{"Id":"caster"}}
+    ]}"#;
+    let affinity_types = r#"{"rows":[
+        {"_row":0,"values":{"Tag":0}},
+        {"_row":1,"values":{"Tag":1}}
+    ]}"#;
+    let mods = r#"{"rows":[
+        {"_row":0,"values":{"Id":"IncursionArm3","Domain":39,"GenerationType":3,"Level":1,"Stat1":1,"Stat1Min":6,"Stat1Max":10,"ImplicitTags":[1]}},
+        {"_row":1,"values":{"Id":"CorruptionIncreasedLife1","Domain":1,"GenerationType":5,"Level":1,"Stat1":0,"Stat1Min":10,"Stat1Max":20,"ImplicitTags":[0]}},
+        {"_row":2,"values":{"Id":"UntaggedPrefix1","Domain":1,"GenerationType":1,"Level":1,"Stat1":0,"Stat1Min":5,"Stat1Max":10,"ImplicitTags":[]}}
+    ]}"#;
+    let bases = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Metadata/Items/Incursion/Arm3","Name":"Caster Arm","ItemClass":1,"DropLevel":1,"Implicit_Mods":[0]}}
+    ]}"#;
+    let effects = r#"{"rows":[
+        {"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"Unknown6":0,"StatSet":0,"AdditionalStatSets":[1]}}
+    ]}"#;
+    let stat_sets = r#"{"rows":[
+        {"_row":0,"values":{"Id":"TestSkillPrimary"}},
+        {"_row":1,"values":{"Id":"TestSkillExplosion"}}
+    ]}"#;
+    let quality = r#"{"rows":[
+        {"_row":0,"values":{
+            "GrantedEffect":0,
+            "Stats":[3],
+            "StatsValuesPermille":[100],
+            "ApplyToStatSets":[0],
+            "AlternateStats":[2],
+            "AlternateStatsValuesPermille":[1500],
+            "AlternateApplyToStatSets":[1]
+        }}
+    ]}"#;
+    let raw = inputs(&[
+        ("GameConstants", &constants),
+        ("Stats", stats),
+        ("Tags", tags),
+        ("AffinityTypes", affinity_types),
+        ("Mods", mods),
+        ("BaseItemTypes", bases),
+        ("GrantedEffects", effects),
+        ("GrantedEffectStatSets", stat_sets),
+        ("GrantedEffectQualityStats", quality),
+    ]);
+    let (pack, _, _) = pobr_pack::compile(&raw).unwrap();
+    assert!(pack.has_mod_affinity_tags());
+    assert!(pack.has_alternate_quality_stats());
+
+    // Base implicit, corrupted implicit (domain=1, gen=5), and zero-tag prefix all keep exact affinity_tags.
+    assert_eq!(
+        pack.native_mod("IncursionArm3").unwrap().affinity_tags,
+        Some(2)
+    );
+    assert_eq!(
+        pack.native_mod("CorruptionIncreasedLife1")
+            .unwrap()
+            .affinity_tags,
+        Some(1)
+    );
+    assert_eq!(
+        pack.native_mod("UntaggedPrefix1").unwrap().affinity_tags,
+        Some(0)
+    );
+
+    // Primary and alternate quality projections honor their own ApplyToStatSets.
+    let s0 = pack.skill_set("TestSkill", 0).unwrap();
+    let s1 = pack.skill_set("TestSkill", 1).unwrap();
+    assert_eq!(
+        s0.quality_stats,
+        vec![("base_number_of_projectiles".into(), 100)]
+    );
+    assert!(s0.alternate_quality_stats.is_empty());
+    assert!(s1.quality_stats.is_empty());
+    assert_eq!(
+        s1.alternate_quality_stats,
+        vec![(
+            "active_skill_base_all_damage_%_to_gain_as_fire".into(),
+            1500
+        )]
+    );
+    assert_eq!(s1.quality(20).collect::<Vec<_>>(), vec![]);
+    assert_eq!(
+        s1.quality_with_alternate(20, true).collect::<Vec<_>>(),
+        vec![("active_skill_base_all_damage_%_to_gain_as_fire", 30.0)]
+    );
+    assert!(!s1.has_quality_stat("active_skill_base_all_damage_%_to_gain_as_fire", false));
+    assert!(s1.has_quality_stat("active_skill_base_all_damage_%_to_gain_as_fire", true));
+
+    // Legacy schema-18 JSON without affinity_tags or alternate_quality_stats deserializes fail-closed.
+    let mut legacy = serde_json::to_value(&pack).unwrap();
+    for m in legacy["mods"].as_array_mut().unwrap() {
+        m.as_object_mut().unwrap().remove("affinity_tags");
+    }
+    for s in legacy["skill_sets"].as_array_mut().unwrap() {
+        s.as_object_mut().unwrap().remove("alternate_quality_stats");
+    }
+    let legacy_pack =
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(!legacy_pack.has_mod_affinity_tags());
+    assert!(!legacy_pack.has_alternate_quality_stats());
+    assert_eq!(
+        legacy_pack
+            .native_mod("IncursionArm3")
+            .unwrap()
+            .affinity_tags,
+        None
+    );
+
+    // Fail-closed validation for malformed alternate quality columns.
+    reject(
+        &[(
+            "GrantedEffectQualityStats",
+            r#"{"rows":[{"_row":5,"values":{"GrantedEffect":0,"Stats":[],"StatsValuesPermille":[],"AlternateStats":[0,1],"AlternateStatsValuesPermille":[500]}}]}"#,
+        )],
+        "alt_qual_len",
+        &["row 5", "mismatched", "AlternateStats"],
+    );
+    reject(
+        &[(
+            "GrantedEffectQualityStats",
+            r#"{"rows":[{"_row":6,"values":{"GrantedEffect":0,"Stats":[],"StatsValuesPermille":[],"AlternateStats":[999],"AlternateStatsValuesPermille":[500]}}]}"#,
+        )],
+        "alt_qual_fk",
+        &["row 6", "AlternateStats", "999"],
+    );
+    reject(
+        &[(
+            "GrantedEffectQualityStats",
+            r#"{"rows":[{"_row":8,"values":{"GrantedEffect":0,"Stats":[],"StatsValuesPermille":[],"AlternateStats":[],"AlternateStatsValuesPermille":[],"AlternateApplyToStatSets":[0]}}]}"#,
+        )],
+        "alt_qual_orphan_sets",
+        &["row 8", "AlternateApplyToStatSets"],
+    );
+}
