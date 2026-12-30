@@ -309,6 +309,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
     type QualityEntry = (Vec<i32>, Vec<(String, i32)>);
     let quality_table = facts.table::<QualityStatsRow>("GrantedEffectQualityStats")?;
     let mut quality_by_ge: BTreeMap<usize, Vec<QualityEntry>> = BTreeMap::new();
+    let effects_by_row: BTreeMap<_, _> = ge_table.rows.iter().map(|r| (r.row, &r.values)).collect();
     let mut alt_quality_by_ge: BTreeMap<usize, Vec<QualityEntry>> = BTreeMap::new();
     let resolve_quality_pairs = |row_idx: usize,
                                  stats_field: &str,
@@ -337,6 +338,15 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
     for r in quality_table.rows {
         let v = r.values;
         let Some(ge_row) = v.granted_effect else {
+            if !v.alternate_stats.is_empty()
+                || !v.alternate_stats_values_permille.is_empty()
+                || !v.alternate_apply_to_stat_sets.is_empty()
+            {
+                return Err(format!(
+                    "GrantedEffectQualityStats row {} has alternate quality without a granted effect",
+                    r.row
+                ));
+            }
             continue;
         };
         let pairs = resolve_quality_pairs(
@@ -366,6 +376,23 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
             ));
         }
         if !alt_pairs.is_empty() {
+            let effect = effects_by_row.get(&ge_row).ok_or_else(|| {
+                format!(
+                    "GrantedEffectQualityStats row {} has unknown GrantedEffect {ge_row}",
+                    r.row
+                )
+            })?;
+            let valid = |idx: &i32| {
+                effect
+                    .sets()
+                    .any(|(i, set)| set.is_some() && i32::from(i) == *idx)
+            };
+            if !v.alternate_apply_to_stat_sets.iter().all(valid) {
+                return Err(format!(
+                    "GrantedEffectQualityStats row {} has invalid AlternateApplyToStatSets",
+                    r.row
+                ));
+            }
             alt_quality_by_ge
                 .entry(ge_row)
                 .or_default()

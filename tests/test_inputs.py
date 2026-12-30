@@ -423,6 +423,7 @@ class Inputs(unittest.TestCase):
             [{"effect_id": "SparkPlayer", "alternate_quality_stats": []}],
             [{"effect_id": "SparkPlayer", "alternate_quality_stats": [["", 100]]}],
             [{"effect_id": "SparkPlayer", "alternate_quality_stats": [["stat", True]]}],
+            [{"effect_id": "SparkPlayer", "alternate_quality_stats": [["stat", 2**31]]}],
         ):
             with self.assertRaisesRegex(ValueError, "alternate_quality_stats"):
                 verify(archive(LOCALES, LOCALES, LOCALES, skill_sets=bad_sets), current=True)

@@ -537,6 +537,19 @@ fn projects_mod_affinity_tags_corrupted_implicits_and_alternate_quality_stats() 
         None
     );
 
+    // A reference to a nonexistent stat set must not silently lose a quality effect.
+    reject(
+        &[
+            ("GrantedEffects", effects),
+            (
+                "GrantedEffectQualityStats",
+                r#"{"rows":[{"_row":9,"values":{"GrantedEffect":0,"AlternateStats":[0],"AlternateStatsValuesPermille":[100],"AlternateApplyToStatSets":[2]}}]}"#,
+            ),
+        ],
+        "alt_qual_set",
+        &["row 9", "AlternateApplyToStatSets"],
+    );
+
     // Fail-closed validation for malformed alternate quality columns.
     reject(
         &[(

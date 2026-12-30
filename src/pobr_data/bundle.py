@@ -123,6 +123,7 @@ def _valid_quality_pairs(pairs):
         and bool(pair[0])
         and isinstance(pair[1], int)
         and not isinstance(pair[1], bool)
+        and -(2**31) <= pair[1] < 2**31
         for pair in pairs
     )
 
