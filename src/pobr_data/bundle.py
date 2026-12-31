@@ -22,6 +22,7 @@ from .sources import (
     project,
     validate_locks,
 )
+from .trade_catalog import build_trade_catalog, valid_trade_catalog
 
 LOCALES = ("en", "zh-CN", "zh-TW")
 LOCALE_GROUPS = {"en": None, "zh-CN": "Simplified Chinese", "zh-TW": "Traditional Chinese"}
@@ -203,6 +204,8 @@ def verify(archive, *, current=False):
         ):
             raise ValueError("wrong atlas identity")
         expected = FILES.copy()
+        if "trade-catalog.json" in names:
+            expected.add("trade-catalog.json")
         for sheet in art["sheets"].values():
             path = sheet["file"]
             if not SHEET.fullmatch(path) or sheet["url"] != "/data/art/" + path:
@@ -268,6 +271,11 @@ def verify(archive, *, current=False):
             raise ValueError("missing specific skill descriptions in one or more locales")
         if not read("socketables.json")["items"] or not read("craft-mods.json")["pools"]:
             raise ValueError("missing crafting data")
+        if "trade-catalog.json" in names:
+            if not valid_trade_catalog(read("trade-catalog.json"), meta, release["trade"]):
+                raise ValueError("invalid trade catalog")
+        elif current:
+            raise ValueError("missing trade catalog")
         return meta
 
 
@@ -301,6 +309,7 @@ def build(root, dest):
         del source, files, skill_files, specific_skill_files
         subprocess.run(["target/release/pobr-pack", projection, out, skill_projection], check=True)
         locales = compile_locales(root, tables, out, origins)
+        build_trade_catalog(root, out)
         build_crafting(tables, out, locales)
         atlas(root, out / "art")
         assets = staging / "assets"

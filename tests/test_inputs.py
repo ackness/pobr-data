@@ -251,6 +251,29 @@ class Inputs(unittest.TestCase):
             "sheets": {"a": {"file": sheet, "url": "/data/art/" + sheet, "bytes": 1, "sha256": digest(b"a")}},
         }
 
+        trade_doc = {
+            "meta": {
+                "schema_version": 1,
+                "game_patch": meta["game_patch"],
+                "realm": meta["realm"],
+                "facts_sha256": meta["facts_sha256"],
+                "trade_intl_sha256": pin["trade"]["international"]["sha256"],
+                "trade_cn_sha256": pin["trade"]["china"]["sha256"],
+            },
+            "groups": [
+                "explicit",
+                "implicit",
+                "enchant",
+                "rune",
+                "fractured",
+                "desecrated",
+                "crafted",
+                "pseudo",
+                "skill",
+            ],
+            "entries": [{"k": "stat_3299347043", "g": 1, "en": "# to maximum Life", "cn": "# 最大生命"}],
+        }
+
         def archive(
             help_langs,
             skill_langs=(),
@@ -260,6 +283,7 @@ class Inputs(unittest.TestCase):
             specific_override=None,
             mods=None,
             skill_sets=None,
+            trade_catalog=trade_doc,
         ):
             buf = io.BytesIO()
             game_doc = {
@@ -284,6 +308,8 @@ class Inputs(unittest.TestCase):
                 z.writestr("ui-catalog.json", json.dumps({"meta": dict(meta, schema_version=1)}))
                 z.writestr("socketables.json", '{"items":[1]}')
                 z.writestr("craft-mods.json", '{"pools":[1]}')
+                if trade_catalog is not None:
+                    z.writestr("trade-catalog.json", json.dumps(trade_catalog))
                 for lang in LOCALES:
                     loc = {
                         "meta": dict(meta, schema_version=2, lang=lang),
@@ -404,10 +430,19 @@ class Inputs(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "specific"):
                 verify(archive(LOCALES, LOCALES, LOCALES, specific_override=bad_specific), current=True)
-        # Older archives without mod affinity_tags or alternate_quality_stats still pass plain verify.
+        # Older archives without mod affinity_tags, alternate_quality_stats or trade-catalog.json still pass plain verify.
         self.assertEqual(
-            verify(archive(LOCALES, LOCALES, LOCALES, mods=[{"id": "Legacy"}], skill_sets=[{}])), meta
+            verify(
+                archive(
+                    LOCALES, LOCALES, LOCALES, mods=[{"id": "Legacy"}], skill_sets=[{}], trade_catalog=None
+                )
+            ),
+            meta,
         )
+        with self.assertRaisesRegex(ValueError, "trade catalog"):
+            verify(archive(LOCALES, LOCALES, LOCALES, trade_catalog=None), current=True)
+        with self.assertRaisesRegex(ValueError, "trade catalog"):
+            verify(archive(LOCALES, LOCALES, LOCALES, trade_catalog={}), current=True)
         for bad_mods in (
             [],
             [{"id": "Legacy"}],
