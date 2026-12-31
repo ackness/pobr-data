@@ -576,3 +576,142 @@ fn projects_mod_affinity_tags_corrupted_implicits_and_alternate_quality_stats() 
         &["row 8", "AlternateApplyToStatSets"],
     );
 }
+
+#[test]
+fn projects_and_validates_passive_anoint_recipes() {
+    let constants = game_constants();
+    let bases = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Metadata/Items/Currency/DistilledEmotion1","Name":"Diluted Liquid Ire","ItemClass":0,"DropLevel":1}},
+        {"_row":1,"values":{"Id":"Metadata/Items/Currency/DistilledEmotion5","Name":"Liquid Envy","ItemClass":0,"DropLevel":1}},
+        {"_row":2,"values":{"Id":"Metadata/Items/Currency/EndgameDistilledEmotion3","Name":"Potent Liquid Contempt","ItemClass":0,"DropLevel":1}},
+        {"_row":3,"values":{"Id":"Metadata/Items/Amulets/NonCurrency","Name":"Liquid Disgust","ItemClass":0,"DropLevel":1}}
+    ]}"#;
+    let tree = json!({
+        "nodes": {
+            "10": {
+                "id": "notable_a",
+                "name": "Cataclysm",
+                "isNotable": true,
+                "x": 100,
+                "y": 200,
+                "recipe": ["LiquidEnvy", "DilutedLiquidIre", "PotentLiquidContempt"]
+            },
+            "11": {
+                "id": "notable_dup",
+                "name": "Augmented Flesh",
+                "isNotable": true,
+                "x": 150,
+                "y": 200,
+                "recipe": ["PotentLiquidContempt", "LiquidEnvy", "LiquidEnvy"]
+            },
+            "12": {
+                "id": "small_node",
+                "name": "Life",
+                "x": 200,
+                "y": 200
+            }
+        },
+        "skillOverrides": {}
+    });
+    let (_, _, catalog) = pobr_pack::compile(&inputs(&[
+        ("GameConstants", &constants),
+        ("BaseItemTypes", bases),
+        ("Tree", &tree.to_string()),
+    ]))
+    .unwrap();
+    assert_eq!(
+        catalog.passives[0].recipe,
+        vec![
+            "Liquid Envy",
+            "Diluted Liquid Ire",
+            "Potent Liquid Contempt"
+        ]
+    );
+    assert_eq!(
+        catalog.passives[1].recipe,
+        vec!["Potent Liquid Contempt", "Liquid Envy", "Liquid Envy"]
+    );
+    assert!(catalog.passives[2].recipe.is_empty());
+    let serialized = serde_json::to_value(&catalog.passives).unwrap();
+    assert_eq!(
+        serialized[0]["recipe"],
+        json!([
+            "Liquid Envy",
+            "Diluted Liquid Ire",
+            "Potent Liquid Contempt"
+        ])
+    );
+    assert!(serialized[2].get("recipe").is_none());
+
+    // Wrong recipe length fails closed.
+    let bad_len = json!({
+        "nodes": {"10": {"id": "a", "name": "A", "x": 1, "y": 1, "recipe": ["LiquidEnvy", "DilutedLiquidIre"]}},
+        "skillOverrides": {}
+    });
+    reject(
+        &[
+            ("GameConstants", &constants),
+            ("BaseItemTypes", bases),
+            ("Tree", &bad_len.to_string()),
+        ],
+        "recipe_len",
+        &["invalid anoint recipe length 2", "passive 10"],
+    );
+
+    // Unknown or non-currency emotion token fails closed.
+    let non_currency = json!({
+        "nodes": {"10": {"id": "a", "name": "A", "x": 1, "y": 1, "recipe": ["LiquidEnvy", "LiquidDisgust", "LiquidEnvy"]}},
+        "skillOverrides": {}
+    });
+    reject(
+        &[
+            ("GameConstants", &constants),
+            ("BaseItemTypes", bases),
+            ("Tree", &non_currency.to_string()),
+        ],
+        "recipe_non_currency",
+        &[
+            "unknown anoint recipe emotion",
+            "LiquidDisgust",
+            "passive 10",
+        ],
+    );
+
+    // Ambiguous currency token mapping to distinct English names fails closed.
+    let ambiguous_bases = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Metadata/Items/Currency/EmotionA","Name":"Liquid Envy","ItemClass":0,"DropLevel":1}},
+        {"_row":1,"values":{"Id":"Metadata/Items/Currency/EmotionB","Name":"LiquidEnvy","ItemClass":0,"DropLevel":1}}
+    ]}"#;
+    let ambig_tree = json!({
+        "nodes": {"10": {"id": "a", "name": "A", "x": 1, "y": 1, "recipe": ["LiquidEnvy", "LiquidEnvy", "LiquidEnvy"]}},
+        "skillOverrides": {}
+    });
+    reject(
+        &[
+            ("GameConstants", &constants),
+            ("BaseItemTypes", ambiguous_bases),
+            ("Tree", &ambig_tree.to_string()),
+        ],
+        "recipe_ambiguous",
+        &[
+            "ambiguous anoint recipe emotion",
+            "LiquidEnvy",
+            "passive 10",
+        ],
+    );
+
+    // Unexpected recipe on skillOverrides fails closed.
+    let override_recipe = json!({
+        "nodes": {},
+        "skillOverrides": {"2": {"id": "Alt", "name": "Alt", "recipe": ["LiquidEnvy", "LiquidEnvy", "LiquidEnvy"]}}
+    });
+    reject(
+        &[
+            ("GameConstants", &constants),
+            ("BaseItemTypes", bases),
+            ("Tree", &override_recipe.to_string()),
+        ],
+        "recipe_override",
+        &["unexpected anoint recipe on skill override 2"],
+    );
+}

@@ -298,6 +298,28 @@ def affinity_bonuses(game, locale, labels):
     return result
 
 
+def ensure_recipe_entries(catalog, en_bases, loc_bases, entries, lang):
+    """Ensure every passive anoint emotion name has a localized display entry."""
+    needed = {emotion for passive in catalog.get("passives", ()) for emotion in passive.get("recipe", ())}
+    missing = {e for e in needed if not isinstance(entries.get(e), str) or not entries[e].strip()}
+    if not missing:
+        return
+    by_name = defaultdict(set)
+    for base_id, en_name in en_bases.items():
+        if (
+            base_id.startswith("Metadata/Items/Currency/")
+            and en_name in missing
+            and isinstance(localized := loc_bases.get(base_id), str)
+            and localized.strip()
+        ):
+            by_name[en_name].add(localized)
+    for name in sorted(missing):
+        values = by_name.get(name)
+        if not values or len(values) != 1:
+            raise ValueError(f"missing or ambiguous recipe emotion translation in {lang}: {name}")
+        entries[name] = next(iter(values))
+
+
 def compile_locales(root, tables, out, origins):
     locales = {
         lang: json.loads((out / f"locale-{lang}.json").read_bytes()) for lang in ("en", "zh-CN", "zh-TW")
@@ -377,6 +399,7 @@ def compile_locales(root, tables, out, origins):
                         name.replace("+#", "#").lower(), text.replace("+#", "{0:+d}").replace("#", "{0}")
                     )
         localize_selections(game, loc, entries, document("rc1-zh-TW") if lang == "zh-TW" else {})
+        ensure_recipe_entries(catalog, en["base_items"], loc["base_items"], entries, lang)
         write(out / f"display-{lang}.json", display)
     for lang, locale in locales.items():
         locale["affinity_bonuses"] = affinity_bonuses(game, locale, (game if lang == "en" else locale)["csd"])

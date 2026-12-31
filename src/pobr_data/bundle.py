@@ -177,6 +177,29 @@ def _valid_specific_skill_csd(mapping, expected_lang):
     )
 
 
+def _valid_passive_recipes(passives, *, required):
+    if not isinstance(passives, list):
+        return False
+    populated = 0
+    for passive in passives:
+        if not isinstance(passive, dict):
+            return False
+        if "recipe" not in passive:
+            continue
+        recipe = passive["recipe"]
+        if (
+            not isinstance(recipe, list)
+            or len(recipe) != 3
+            or not all(
+                isinstance(emotion, str) and bool(emotion) and emotion == emotion.strip()
+                for emotion in recipe
+            )
+        ):
+            return False
+        populated += 1
+    return not required or populated > 0
+
+
 def verify(archive, *, current=False):
     release = validate_locks()
     with zipfile.ZipFile(archive) as z:
@@ -227,8 +250,18 @@ def verify(archive, *, current=False):
             raise ValueError("invalid or missing mod affinity_tags")
         if not _valid_alternate_quality_stats(game.get("skill_sets", []), required=current):
             raise ValueError("invalid or missing alternate_quality_stats")
-        if read("ui-catalog.json")["meta"] != dict(meta, schema_version=1):
+        catalog = read("ui-catalog.json")
+        if catalog["meta"] != dict(meta, schema_version=1):
             raise ValueError("catalog does not match the game")
+        if not _valid_passive_recipes(catalog.get("passives", []), required=current):
+            raise ValueError("invalid or missing passive recipes")
+        recipe_emotions = {
+            emotion
+            for passive in catalog.get("passives", [])
+            if isinstance(passive, dict) and isinstance(passive.get("recipe"), list)
+            for emotion in passive["recipe"]
+            if isinstance(emotion, str)
+        }
         # Schema 2 predates item help, skill descriptions and specific skill descriptions.
         # A current release always needs all three, and partial locale sets are invalid even
         # in a standalone schema check.
@@ -263,6 +296,13 @@ def verify(archive, *, current=False):
                     "#" in t or re.search(r"\{[:}]", t) for t in display["templates"].values()
                 ):
                     raise ValueError("missing or unresolved translations")
+                if recipe_emotions:
+                    display_entries = display.get("entries")
+                    if not isinstance(display_entries, dict) or not all(
+                        isinstance(display_entries.get(e), str) and display_entries[e].strip()
+                        for e in recipe_emotions
+                    ):
+                        raise ValueError(f"missing passive recipe translations in display-{lang}.json")
         if (current or help_locales) and help_locales != len(LOCALES):
             raise ValueError("missing item help in one or more locales")
         if (current or skill_csd_locales) and skill_csd_locales != len(LOCALES):

@@ -12,6 +12,7 @@ from pobr_data.locale import (
     affinity_bonuses,
     description_origins,
     display_rows,
+    ensure_recipe_entries,
     keyword_popups,
     localize_selections,
     name_only,
@@ -283,9 +284,27 @@ class Inputs(unittest.TestCase):
             specific_override=None,
             mods=None,
             skill_sets=None,
+            passives=None,
+            display_entries=None,
             trade_catalog=trade_doc,
         ):
             buf = io.BytesIO()
+            default_passives = [
+                {
+                    "id": 10,
+                    "kind": "notable",
+                    "key": "notable_a",
+                    "name": "Cataclysm",
+                    "x": 0.0,
+                    "y": 0.0,
+                    "recipe": ["Liquid Envy", "Diluted Liquid Ire", "Potent Liquid Contempt"],
+                }
+            ]
+            default_entries = {
+                "Liquid Envy": "液化嫉妒",
+                "Diluted Liquid Ire": "稀释的液化愤怒",
+                "Potent Liquid Contempt": "强效的液化轻蔑",
+            }
             game_doc = {
                 "meta": meta,
                 "affinities": {"choices": {"a": {"1": {}}}},
@@ -305,7 +324,15 @@ class Inputs(unittest.TestCase):
                 z.writestr("art/manifest.json", json.dumps(art))
                 z.writestr("art/" + sheet, b"a")
                 z.writestr("game-pack.json", json.dumps(game_doc))
-                z.writestr("ui-catalog.json", json.dumps({"meta": dict(meta, schema_version=1)}))
+                z.writestr(
+                    "ui-catalog.json",
+                    json.dumps(
+                        {
+                            "meta": dict(meta, schema_version=1),
+                            "passives": default_passives if passives is None else passives,
+                        }
+                    ),
+                )
                 z.writestr("socketables.json", '{"items":[1]}')
                 z.writestr("craft-mods.json", '{"pools":[1]}')
                 if trade_catalog is not None:
@@ -349,7 +376,11 @@ class Inputs(unittest.TestCase):
                         )
                     z.writestr(f"locale-{lang}.json", json.dumps(loc))
                     if lang != "en":
-                        z.writestr(f"display-{lang}.json", '{"templates":{"a":"b"}}')
+                        entries = default_entries if display_entries is None else display_entries
+                        z.writestr(
+                            f"display-{lang}.json",
+                            json.dumps({"entries": entries, "templates": {"a": "b"}}),
+                        )
             return buf
 
         self.assertEqual(verify(archive([])), meta)
@@ -430,15 +461,37 @@ class Inputs(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "specific"):
                 verify(archive(LOCALES, LOCALES, LOCALES, specific_override=bad_specific), current=True)
-        # Older archives without mod affinity_tags, alternate_quality_stats or trade-catalog.json still pass plain verify.
+        # Older archives without mod affinity_tags, alternate_quality_stats, passive recipes or trade-catalog.json still pass plain verify.
         self.assertEqual(
             verify(
                 archive(
-                    LOCALES, LOCALES, LOCALES, mods=[{"id": "Legacy"}], skill_sets=[{}], trade_catalog=None
+                    LOCALES,
+                    LOCALES,
+                    LOCALES,
+                    mods=[{"id": "Legacy"}],
+                    skill_sets=[{}],
+                    passives=[{"id": 10}],
+                    trade_catalog=None,
                 )
             ),
             meta,
         )
+        with self.assertRaisesRegex(ValueError, "passive recipes"):
+            verify(archive(LOCALES, LOCALES, LOCALES, passives=[{"id": 10}]), current=True)
+        for bad_passives in (
+            [{"id": 10, "recipe": []}],
+            [{"id": 10, "recipe": ["Liquid Envy", "Diluted Liquid Ire"]}],
+            [{"id": 10, "recipe": ["Liquid Envy", "", "Diluted Liquid Ire"]}],
+            [{"id": 10, "recipe": [" Liquid Envy", "Diluted Liquid Ire", "Potent Liquid Contempt"]}],
+            [{"id": 10, "recipe": ["Liquid Envy", 2, "Diluted Liquid Ire"]}],
+        ):
+            with self.assertRaisesRegex(ValueError, "passive recipes"):
+                verify(archive(LOCALES, LOCALES, LOCALES, passives=bad_passives))
+        with self.assertRaisesRegex(ValueError, "passive recipe translations"):
+            verify(
+                archive(LOCALES, LOCALES, LOCALES, display_entries={"Liquid Envy": "液化嫉妒"}),
+                current=True,
+            )
         with self.assertRaisesRegex(ValueError, "trade catalog"):
             verify(archive(LOCALES, LOCALES, LOCALES, trade_catalog=None), current=True)
         with self.assertRaisesRegex(ValueError, "trade catalog"):
@@ -462,6 +515,41 @@ class Inputs(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "alternate_quality_stats"):
                 verify(archive(LOCALES, LOCALES, LOCALES, skill_sets=bad_sets), current=True)
+
+    def test_ensure_recipe_entries_fills_missing_currency_translations_and_fails_closed(self):
+        catalog = {"passives": [{"id": 1, "recipe": ["Liquid Envy", "Diluted Liquid Ire", "Liquid Envy"]}]}
+        en_bases = {
+            "Metadata/Items/Currency/DistilledEmotion1": "Diluted Liquid Ire",
+            "Metadata/Items/Currency/DistilledEmotion5": "Liquid Envy",
+            "Metadata/Items/Amulets/Other": "Liquid Envy",
+        }
+        loc_bases = {
+            "Metadata/Items/Currency/DistilledEmotion1": "稀释的液化愤怒",
+            "Metadata/Items/Currency/DistilledEmotion5": "液化嫉妒",
+            "Metadata/Items/Amulets/Other": "其他",
+        }
+        entries = {"Diluted Liquid Ire": "稀释的液化愤怒", "Liquid Envy": "   "}
+        ensure_recipe_entries(catalog, en_bases, loc_bases, entries, "zh-CN")
+        self.assertEqual(entries["Liquid Envy"], "液化嫉妒")
+
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            ensure_recipe_entries(catalog, en_bases, {}, {}, "zh-CN")
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            ensure_recipe_entries(
+                catalog,
+                en_bases,
+                {**loc_bases, "Metadata/Items/Currency/DistilledEmotion5": "   "},
+                {"Diluted Liquid Ire": "稀释的液化愤怒"},
+                "zh-CN",
+            )
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            ensure_recipe_entries(
+                catalog,
+                {**en_bases, "Metadata/Items/Currency/DistilledEmotion5Alt": "Liquid Envy"},
+                {**loc_bases, "Metadata/Items/Currency/DistilledEmotion5Alt": "冲突"},
+                {"Diluted Liquid Ire": "稀释的液化愤怒"},
+                "zh-CN",
+            )
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()

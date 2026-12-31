@@ -61,6 +61,8 @@ pub struct UiPassiveNode {
     pub y: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub out: Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recipe: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -155,6 +157,56 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
+fn currency_recipe_names(pack: &GamePack) -> BTreeMap<String, Option<&str>> {
+    let mut by_token: BTreeMap<String, Option<&str>> = BTreeMap::new();
+    for base in &pack.base_items {
+        if !base.id.starts_with("Metadata/Items/Currency/")
+            || base.name.is_empty()
+            || base.name.trim() != base.name
+            || base.name.starts_with("[DNT")
+        {
+            continue;
+        }
+        let token: String = base.name.chars().filter(|c| !c.is_whitespace()).collect();
+        by_token
+            .entry(token)
+            .and_modify(|slot| {
+                if *slot != Some(base.name.as_str()) {
+                    *slot = None;
+                }
+            })
+            .or_insert(Some(base.name.as_str()));
+    }
+    by_token
+}
+
+fn resolve_recipe(
+    gid: u32,
+    raw: &[String],
+    emotions: &BTreeMap<String, Option<&str>>,
+) -> Result<Vec<String>, String> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    if raw.len() != 3 {
+        return Err(format!(
+            "invalid anoint recipe length {} on passive {gid}",
+            raw.len()
+        ));
+    }
+    raw.iter()
+        .map(|token| match emotions.get(token) {
+            Some(Some(name)) => Ok((*name).to_owned()),
+            Some(None) => Err(format!(
+                "ambiguous anoint recipe emotion `{token}` on passive {gid}"
+            )),
+            None => Err(format!(
+                "unknown anoint recipe emotion `{token}` on passive {gid}"
+            )),
+        })
+        .collect()
+}
+
 fn norm_icon_key(raw: &str) -> String {
     let lower = raw.trim().replace('\\', "/").to_ascii_lowercase();
     for ext in [".dds", ".png", ".webp"] {
@@ -216,6 +268,12 @@ pub(super) fn compile(
     passives: &BTreeMap<usize, crate::domains::PassiveSkillRow>,
 ) -> Result<UiCatalog, String> {
     let ot: OfficialTree = facts.json("Tree")?;
+    let recipe_emotions = currency_recipe_names(pack);
+    for (&id, node) in &ot.skill_overrides {
+        if !node.recipe.is_empty() {
+            return Err(format!("unexpected anoint recipe on skill override {id}"));
+        }
+    }
     let ps_by_id: BTreeMap<_, _> = passives
         .values()
         .filter(|p| !p.id.is_empty())
@@ -249,18 +307,26 @@ pub(super) fn compile(
     let mut passives: Vec<UiPassiveNode> = Vec::with_capacity(ot.nodes.len());
     let mut placed_ids: BTreeSet<u32> = BTreeSet::new();
     for (k, node) in &ot.nodes {
-        if k == "root" {
+        let skipped_reason = if k == "root" {
+            Some("root")
+        } else if k.parse::<u32>().is_err() {
+            Some("non-numeric key")
+        } else if !matches!((node.x, node.y), (Some(x), Some(y)) if x.is_finite() && y.is_finite())
+        {
+            Some("missing or non-finite coordinates")
+        } else {
+            None
+        };
+        if let Some(reason) = skipped_reason {
+            if !node.recipe.is_empty() {
+                return Err(format!(
+                    "skipped tree node {k} ({reason}) carries unexpected anoint recipe"
+                ));
+            }
             continue;
         }
-        let Ok(gid) = k.parse::<u32>() else {
-            continue;
-        };
-        let (Some(x), Some(y)) = (node.x, node.y) else {
-            continue;
-        };
-        if !x.is_finite() || !y.is_finite() {
-            continue;
-        }
+        let gid = k.parse::<u32>().expect("validated numeric node key");
+        let (x, y) = (node.x.expect("validated x"), node.y.expect("validated y"));
         for &i in &node.class_start_index {
             class_starts
                 .insert(i, gid)
@@ -292,6 +358,7 @@ pub(super) fn compile(
         } else {
             "normal"
         };
+        let recipe = resolve_recipe(gid, &node.recipe, &recipe_emotions)?;
         passives.push(UiPassiveNode {
             id: gid,
             kind,
@@ -301,6 +368,7 @@ pub(super) fn compile(
             x: (x * 10.0).round() / 10.0,
             y: (y * 10.0).round() / 10.0,
             out,
+            recipe,
         });
     }
     for p in &mut passives {
@@ -593,6 +661,7 @@ struct OtNode {
     x: Option<f64>,
     y: Option<f64>,
     stats: Vec<String>,
+    recipe: Vec<String>,
     out: Vec<String>,
     #[serde(rename = "in")]
     in_edges: Vec<String>,
