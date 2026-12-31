@@ -715,3 +715,382 @@ fn projects_and_validates_passive_anoint_recipes() {
         &["unexpected anoint recipe on skill override 2"],
     );
 }
+
+#[test]
+fn projects_support_families_unlock_constraints_base_metadata_item_skills_and_jewel_limits() {
+    let constants = game_constants();
+    let stats = r#"{"rows":[
+        {"_row":0,"values":{"Id":"base_maximum_life","IsLocal":false}},
+        {"_row":1,"values":{"Id":"local_is_alternate_tree_jewel","IsLocal":true}},
+        {"_row":2,"values":{"Id":"enemy_additional_critical_strike_multiplier_against_self","IsLocal":false}},
+        {"_row":3,"values":{"Id":"thunderstorm_wet_debuff_hit_damage_freeze_multiplier_+%_final","IsLocal":false}}
+    ]}"#;
+    let tags = r#"{"rows":[
+        {"_row":0,"values":{"Id":"runeforged"}},
+        {"_row":1,"values":{"Id":"not_for_sale"}},
+        {"_row":2,"values":{"Id":"jewel"}}
+    ]}"#;
+    let item_classes = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Body Armour","Name":"Body Armours","ItemClassFlags":[5]}},
+        {"_row":1,"values":{"Id":"Bow","Name":"Bows","ItemClassFlags":[0]}},
+        {"_row":2,"values":{"Id":"Wand","Name":"Wands","ItemClassFlags":[1]}},
+        {"_row":3,"values":{"Id":"Ring","Name":"Rings","ItemClassFlags":[]}},
+        {"_row":4,"values":{"Id":"Jewel","Name":"Jewels","ItemClassFlags":[]}}
+    ]}"#;
+    let wieldable = r#"{"rows":[
+        {"_row":0,"values":{"ItemClass":1,"TwoWeaponSlots":true}},
+        {"_row":1,"values":{"ItemClass":2,"TwoWeaponSlots":false}}
+    ]}"#;
+    let soul_categories = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Armour","TargetItemClasses":[0],"Unknown0":99}},
+        {"_row":1,"values":{"Id":"Weapons","TargetItemClasses":[1,2],"Unknown0":99}}
+    ]}"#;
+    let bases = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Metadata/Items/Armours/BodyArmours/FourBody1","Name":"Silk Robe","ItemClass":0,"DropLevel":10,"Tags":[]}},
+        {"_row":1,"values":{"Id":"Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1","Name":"Shortbow","ItemClass":1,"DropLevel":1,"Tags":[]}},
+        {"_row":2,"values":{"Id":"Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1","Name":"Withered Wand","ItemClass":2,"DropLevel":1,"Tags":[]}},
+        {"_row":3,"values":{"Id":"Metadata/Items/Rings/FourRingUnique1","Name":"Hidden Ring","ItemClass":3,"DropLevel":1,"Tags":[]}},
+        {"_row":4,"values":{"Id":"Metadata/Items/Armours/BodyArmours/FourBodyVerisium1","Name":"Runemastered Robe","ItemClass":0,"DropLevel":10,"Tags":[0]}},
+        {"_row":5,"values":{"Id":"Metadata/Items/Jewels/JewelTimeless","Name":"Timeless Jewel","ItemClass":4,"DropLevel":1,"Tags":[1,2]}},
+        {"_row":6,"values":{"Id":"Metadata/Items/Gems/SupportGemFreshClip","Name":"Fresh Clip","ItemClass":3,"DropLevel":1,"Tags":[]}},
+        {"_row":7,"values":{"Id":"Metadata/Items/Gems/SupportGemFreshClipTwo","Name":"Rapid Clip","ItemClass":3,"DropLevel":1,"Tags":[]}},
+        {"_row":8,"values":{"Id":"Metadata/Items/Gems/SkillGemChaosBolt","Name":"Chaos Bolt","ItemClass":3,"DropLevel":1,"Tags":[]}},
+        {"_row":9,"values":{"Id":"Metadata/Items/Gems/SkillGemSnipersMark","Name":"Sniper's Mark","ItemClass":3,"DropLevel":1,"Tags":[]}},
+        {"_row":10,"values":{"Id":"Metadata/Items/Gems/SkillGemThunderstorm","Name":"Thunderstorm","ItemClass":3,"DropLevel":1,"Tags":[]}}
+    ]}"#;
+    let active_skill_types = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Mark"}},
+        {"_row":1,"values":{"Id":"Spell"}}
+    ]}"#;
+    let active_skills = r#"{"rows":[
+        {"_row":0,"values":{"Id":"chaos_bolt","DisplayedName":"Chaos Bolt","ActiveSkillTypes":[1]}},
+        {"_row":1,"values":{"Id":"snipers_mark","DisplayedName":"Sniper's Mark","ActiveSkillTypes":[0]}},
+        {"_row":2,"values":{"Id":"thunderstorm","DisplayedName":"Thunderstorm","ActiveSkillTypes":[1]}}
+    ]}"#;
+    let effects = r#"{"rows":[
+        {"_row":0,"values":{"Id":"SupportFreshClipPlayer","IsSupport":true,"Unknown6":0,"StatSet":0}},
+        {"_row":1,"values":{"Id":"SupportFreshClipPlayerTwo","IsSupport":true,"Unknown6":0,"StatSet":1}},
+        {"_row":2,"values":{"Id":"WeaponGrantedChaosboltPlayer","IsSupport":false,"ActiveSkill":0,"Unknown6":0,"StatSet":2}},
+        {"_row":3,"values":{"Id":"SnipersMarkPlayer","IsSupport":false,"ActiveSkill":1,"Unknown6":0,"StatSet":3}},
+        {"_row":4,"values":{"Id":"ThunderstormPlayer","IsSupport":false,"ActiveSkill":2,"Unknown6":0,"StatSet":4}}
+    ]}"#;
+    let stat_sets = r#"{"rows":[
+        {"_row":0,"values":{"Id":"FreshClipSet"}},
+        {"_row":1,"values":{"Id":"FreshClipTwoSet"}},
+        {"_row":2,"values":{"Id":"ChaosBoltSet"}},
+        {"_row":3,"values":{"Id":"SnipersMarkSet"}},
+        {"_row":4,"values":{"Id":"ThunderstormSet","ConstantStats":[3],"ConstantStatsValues":[25]}}
+    ]}"#;
+    let quality = r#"{"rows":[
+        {"_row":0,"values":{"GrantedEffect":3,"Stats":[2],"StatsValuesPermille":[500],"ApplyToStatSets":[]}}
+    ]}"#;
+    let gem_effects = r#"{"rows":[
+        {"_row":0,"values":{"Id":"ge0","Name":"Fresh Clip","GrantedEffect":0}},
+        {"_row":1,"values":{"Id":"ge1","Name":"Rapid Clip","GrantedEffect":1}},
+        {"_row":2,"values":{"Id":"ge2","Name":"Chaos Bolt","GrantedEffect":2}},
+        {"_row":3,"values":{"Id":"ge3","Name":"Sniper's Mark","GrantedEffect":3}},
+        {"_row":4,"values":{"Id":"ge4","Name":"Thunderstorm","GrantedEffect":4}}
+    ]}"#;
+    let skill_gems = r#"{"rows":[
+        {"_row":0,"values":{"BaseItemType":6,"GemColour":2,"CraftingTypes":[1],"GemEffects":[0]}},
+        {"_row":1,"values":{"BaseItemType":7,"GemColour":2,"CraftingTypes":[1],"GemEffects":[1]}},
+        {"_row":2,"values":{"BaseItemType":8,"GemColour":3,"CraftingTypes":[],"GemEffects":[2]}},
+        {"_row":3,"values":{"BaseItemType":9,"GemColour":2,"CraftingTypes":[1],"GemEffects":[3]}},
+        {"_row":4,"values":{"BaseItemType":10,"GemColour":3,"CraftingTypes":[1],"GemEffects":[4]}}
+    ]}"#;
+    let support_families = r#"{"rows":[
+        {"_row":0,"values":{"Id":"FreshClip"}},
+        {"_row":1,"values":{"Id":"AmmoSpeed"}}
+    ]}"#;
+    let support_gems = r#"{"rows":[
+        {"_row":0,"values":{"SkillGem":0,"Family":[0]}},
+        {"_row":1,"values":{"SkillGem":1,"Family":[1,0]}}
+    ]}"#;
+    let inherent = r#"{"rows":[
+        {"_row":0,"values":{"BaseItemType":2,"SkillsGranted":[2],"NoReservation":false}}
+    ]}"#;
+    let words = r#"{"rows":[
+        {"_row":10,"values":{"Text":"Grand Spectrum","HASH32":1,"Text2":"Grand Spectrum"}},
+        {"_row":11,"values":{"Text":"Prism of Belief","HASH32":2,"Text2":"Prism of Belief"}}
+    ]}"#;
+    let jewel_limits = r#"{"rows":[
+        {"_row":0,"values":{"JewelName":10,"Limit":3}},
+        {"_row":1,"values":{"JewelName":11,"Limit":1}}
+    ]}"#;
+    let ascendancy = r#"{"rows":[{"_row":0,"values":{"Id":"Druid1","Name":"Oracle"}}]}"#;
+    let passive_skills = r#"{"rows":[
+        {"_row":0,"values":{"Id":"oracle_unlock","Name":"The Unseen Path","Ascendancy":0}},
+        {"_row":1,"values":{"Id":"oracle_hidden","Name":"Hidden Forms","IsNotable":true}}
+    ]}"#;
+    let graph = r#"{"class_overrides":[],"definitions":[],"default_graph_instances":[
+        {"graph_id":5571,"definition":{"row":0}},
+        {"graph_id":479,"definition":{"row":1}}
+    ]}"#;
+    let tree = json!({
+        "nodes": {
+            "5571": {"id": "oracle_unlock", "name": "The Unseen Path", "ascendancyId": "Druid1", "x": 10, "y": 10},
+            "479": {"id": "oracle_hidden", "name": "Hidden Forms", "isNotable": true, "x": 20, "y": 20, "unlockConstraint": {"ascendancy": "Druid1", "nodes": [5571, 5571]}}
+        },
+        "skillOverrides": {}
+    });
+
+    let raw = inputs(&[
+        ("GameConstants", &constants),
+        ("Stats", stats),
+        ("Tags", tags),
+        ("ItemClasses", item_classes),
+        ("WieldableClasses", wieldable),
+        ("SoulCoreStatCategories", soul_categories),
+        ("BaseItemTypes", bases),
+        ("ActiveSkillType", active_skill_types),
+        ("ActiveSkills", active_skills),
+        ("GrantedEffects", effects),
+        ("GrantedEffectStatSets", stat_sets),
+        ("GrantedEffectQualityStats", quality),
+        ("GemEffects", gem_effects),
+        ("SkillGems", skill_gems),
+        ("SupportGemFamily", support_families),
+        ("SupportGems", support_gems),
+        ("ItemInherentSkills", inherent),
+        ("Words", words),
+        ("UniqueJewelLimits", jewel_limits),
+        ("Ascendancy", ascendancy),
+        ("PassiveSkills", passive_skills),
+        ("Graph", graph),
+        ("Tree", &tree.to_string()),
+    ]);
+    let (pack, _, catalog) = pobr_pack::compile(&raw).unwrap();
+
+    // Round-trip through GamePack::from_json_slice validator.
+    let reparsed =
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&pack).unwrap()).unwrap();
+    assert_eq!(reparsed, pack);
+
+    // Issue #8: Support gem families (sorted & deduped, mirrored onto UiSkillEntry).
+    assert_eq!(
+        pack.primary_skill_set("SupportFreshClipPlayer")
+            .unwrap()
+            .gem_families,
+        vec!["FreshClip"]
+    );
+    assert_eq!(
+        pack.primary_skill_set("SupportFreshClipPlayerTwo")
+            .unwrap()
+            .gem_families,
+        vec!["AmmoSpeed", "FreshClip"]
+    );
+    assert_eq!(
+        catalog
+            .skills
+            .iter()
+            .find(|s| s.id == "SupportFreshClipPlayerTwo")
+            .unwrap()
+            .gem_families,
+        vec!["AmmoSpeed", "FreshClip"]
+    );
+
+    // Issue #9: Unlock constraints on both PassiveNodeRecord and UiPassiveNode.
+    let expected_uc = pobr_data_model::UnlockConstraint {
+        ascendancy: Some("Druid1".into()),
+        nodes: vec![5571],
+    };
+    assert_eq!(
+        pack.passive(479).unwrap().unlock_constraint.as_ref(),
+        Some(&expected_uc)
+    );
+    assert!(pack.passive(5571).unwrap().unlock_constraint.is_none());
+    assert_eq!(
+        catalog
+            .passives
+            .iter()
+            .find(|p| p.id == 479)
+            .unwrap()
+            .unlock_constraint
+            .as_ref(),
+        Some(&expected_uc)
+    );
+
+    // Issue #10: Base-item hidden flag & uncorrupted max_sockets cap (mirrored onto UiBaseItem).
+    let body = pack
+        .base_item("Metadata/Items/Armours/BodyArmours/FourBody1")
+        .unwrap();
+    assert!(!body.hidden && body.max_sockets == 2);
+    let bow = pack
+        .base_item("Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1")
+        .unwrap();
+    assert!(!bow.hidden && bow.max_sockets == 2);
+    let wand = pack
+        .base_item("Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1")
+        .unwrap();
+    assert!(!wand.hidden && wand.max_sockets == 1);
+    assert_eq!(wand.granted_skills, vec!["WeaponGrantedChaosboltPlayer"]);
+    let ring_unique = pack
+        .base_item("Metadata/Items/Rings/FourRingUnique1")
+        .unwrap();
+    assert!(ring_unique.hidden && ring_unique.max_sockets == 0);
+    let runemastered = pack
+        .base_item("Metadata/Items/Armours/BodyArmours/FourBodyVerisium1")
+        .unwrap();
+    assert!(runemastered.hidden && runemastered.max_sockets == 2);
+    let timeless = pack
+        .base_item("Metadata/Items/Jewels/JewelTimeless")
+        .unwrap();
+    assert!(!timeless.hidden && timeless.max_sockets == 0);
+    let ui_wand = catalog
+        .bases
+        .iter()
+        .find(|b| b.id == "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1")
+        .unwrap();
+    assert!(!ui_wand.hidden && ui_wand.max_sockets == 1);
+    assert_eq!(ui_wand.granted_skills, vec!["WeaponGrantedChaosboltPlayer"]);
+
+    // Issue #11: Sniper's Mark & Thunderstorm model recognition.
+    let snipers = pack.primary_skill_set("SnipersMarkPlayer").unwrap();
+    assert!(snipers.supported_mark());
+    assert!(snipers.projects_buff());
+    assert!(snipers.is_buff(None, false));
+    assert!(!snipers.uncraftable_gem);
+    let storm = pack.primary_skill_set("ThunderstormPlayer").unwrap();
+    assert_eq!(
+        storm.target_effect(),
+        Some(pobr_data_model::skills::DRENCHED)
+    );
+    assert_eq!(
+        catalog
+            .skills
+            .iter()
+            .find(|s| s.id == "ThunderstormPlayer")
+            .unwrap()
+            .secondary_effect
+            .as_deref(),
+        Some("ThunderstormPlayer")
+    );
+
+    // Issue #12: Item-granted skills, uncraftable gem flag, and unique jewel limits + Historic.
+    let chaos = pack
+        .primary_skill_set("WeaponGrantedChaosboltPlayer")
+        .unwrap();
+    assert!(chaos.uncraftable_gem);
+    assert_eq!(
+        pack.item_granted_skills["WeaponGrantedChaosboltPlayer"],
+        pobr_data_model::ItemGrantedSkill {
+            base_items: vec!["Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1".into()],
+            no_reservation: false,
+        }
+    );
+    assert_eq!(
+        pack.jewel_limits["Grand Spectrum"],
+        pobr_data_model::JewelLimit {
+            limit: 3,
+            group: None,
+        }
+    );
+    assert_eq!(
+        pack.jewel_limits["Prism of Belief"],
+        pobr_data_model::JewelLimit {
+            limit: 1,
+            group: None,
+        }
+    );
+    let historic = pobr_data_model::JewelLimit {
+        limit: 1,
+        group: Some("Historic".into()),
+    };
+    assert_eq!(pack.jewel_limits["local_is_alternate_tree_jewel"], historic);
+    assert_eq!(
+        pack.jewel_limits["Metadata/Items/Jewels/JewelTimeless"],
+        historic
+    );
+
+    // Fail-closed checks for all new projections.
+    reject(
+        &[
+            ("GameConstants", &constants),
+            (
+                "SupportGems",
+                r#"{"rows":[{"_row":3,"values":{"SkillGem":999,"Family":[0]}}]}"#,
+            ),
+            ("SupportGemFamily", support_families),
+        ],
+        "support_gem_fk",
+        &["SupportGems row 3", "999"],
+    );
+    reject(
+        &[
+            ("GameConstants", &constants),
+            (
+                "GrantedEffects",
+                r#"{"rows":[{"_row":0,"values":{"Id":"SupportFreshClipPlayer","IsSupport":true,"Unknown6":0,"StatSet":0}}]}"#,
+            ),
+            (
+                "GrantedEffectStatSets",
+                r#"{"rows":[{"_row":0,"values":{"Id":"FreshClipSet"}}]}"#,
+            ),
+            (
+                "GemEffects",
+                r#"{"rows":[{"_row":0,"values":{"Id":"ge0","Name":"Fresh Clip","GrantedEffect":0}}]}"#,
+            ),
+            (
+                "SkillGems",
+                r#"{"rows":[{"_row":0,"values":{"GemColour":2,"GemEffects":[0]}}]}"#,
+            ),
+            (
+                "SupportGems",
+                r#"{"rows":[{"_row":4,"values":{"SkillGem":0,"Family":[99]}}]}"#,
+            ),
+        ],
+        "support_family_fk",
+        &["SupportGems row 4", "99"],
+    );
+    reject(
+        &[
+            ("GameConstants", &constants),
+            ("Ascendancy", ascendancy),
+            ("PassiveSkills", passive_skills),
+            ("Graph", graph),
+            (
+                "Tree",
+                r#"{"nodes":{"479":{"x":1,"y":1,"unlockConstraint":{"ascendancy":"UnknownAsc","nodes":[5571]}}},"skillOverrides":{}}"#,
+            ),
+        ],
+        "unlock_unknown_asc",
+        &["unknown unlockConstraint ascendancy", "UnknownAsc", "479"],
+    );
+    reject(
+        &[
+            ("GameConstants", &constants),
+            ("Ascendancy", ascendancy),
+            ("PassiveSkills", passive_skills),
+            ("Graph", graph),
+            (
+                "Tree",
+                r#"{"nodes":{"479":{"x":1,"y":1,"unlockConstraint":{"nodes":[99999]}}},"skillOverrides":{}}"#,
+            ),
+        ],
+        "unlock_unknown_node",
+        &["unlockConstraint on passive 479", "99999"],
+    );
+    reject(
+        &[
+            ("GameConstants", &constants),
+            (
+                "ItemInherentSkills",
+                r#"{"rows":[{"_row":5,"values":{"BaseItemType":999,"SkillsGranted":[0],"NoReservation":false}}]}"#,
+            ),
+        ],
+        "inherent_bad_base",
+        &["ItemInherentSkills row 5", "999"],
+    );
+    reject(
+        &[
+            ("GameConstants", &constants),
+            ("Words", words),
+            (
+                "UniqueJewelLimits",
+                r#"{"rows":[{"_row":2,"values":{"JewelName":10,"Limit":0}}]}"#,
+            ),
+        ],
+        "jewel_limit_zero",
+        &["invalid jewel limit 0", "Grand Spectrum"],
+    );
+}

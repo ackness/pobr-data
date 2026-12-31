@@ -58,6 +58,15 @@ game_constants! {
     base_bleeding_duration = 8.,
 }
 
+/// Prerequisite constraint on an official passive tree node (e.g. Oracle-gated nodes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlockConstraint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ascendancy: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<u32>,
+}
+
 /// Passive skill tree node compiled from `facts/passives.json` + `PassiveSkills.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassiveNodeRecord {
@@ -69,6 +78,8 @@ pub struct PassiveNodeRecord {
     pub is_jewel_socket: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ascendancy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock_constraint: Option<UnlockConstraint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -120,6 +131,15 @@ pub struct BaseItemRecord {
     pub flask: Option<FlaskProps>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub req_str: u16,
+    /// True for unobtainable, unique-only, or runeforged bases kept only for item resolution.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Official uncorrupted rune/soul-core socket cap (`0` for non-socketable item classes).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_sockets: u8,
+    /// Inherent skills granted by this base item (`ItemInherentSkills` -> `GrantedEffects.Id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_skills: Vec<String>,
 }
 
 /// Flask and charm properties from Flasks and ComponentCharges.

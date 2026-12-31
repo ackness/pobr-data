@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pobr_data_model::{
-    ArmourProps, BaseItemRecord, FlaskProps, MonsterLevelRecord, MonsterVarietyRecord,
-    PassiveNodeRecord, SkillLevelRecord, WeaponProps,
+    ArmourProps, BaseItemRecord, FlaskProps, ItemGrantedSkill, MonsterLevelRecord,
+    MonsterVarietyRecord, PassiveNodeRecord, SkillLevelRecord, UnlockConstraint, WeaponProps,
 };
 use serde::Deserialize;
 
@@ -31,12 +31,42 @@ pub(super) fn compile_passives(
         stats_by_def_row.insert(def.definition.row, stats);
     }
 
+    let asc_ids: BTreeSet<&str> = asc_by_row.values().map(String::as_str).collect();
     let mut node_positions = BTreeMap::new();
+    let mut unlock_constraints: BTreeMap<u32, UnlockConstraint> = BTreeMap::new();
     {
         let doc: OfficialTreeDoc = facts.json("Tree")?;
+        for (id, node) in doc.skill_overrides {
+            if node.unlock_constraint.is_some() {
+                return Err(format!(
+                    "unexpected unlockConstraint on skill override {id}"
+                ));
+            }
+        }
         for (k, node) in doc.nodes {
-            if let (Ok(gid), Some(x), Some(y)) = (k.parse::<u32>(), node.x, node.y) {
-                node_positions.insert(gid, (x.round() as i32, y.round() as i32));
+            if let Ok(gid) = k.parse::<u32>() {
+                if let (Some(x), Some(y)) = (node.x, node.y) {
+                    node_positions.insert(gid, (x.round() as i32, y.round() as i32));
+                }
+                if let Some(mut uc) = node.unlock_constraint {
+                    if let Some(asc) = uc.ascendancy.as_deref()
+                        && (asc.is_empty() || !asc_ids.contains(asc))
+                    {
+                        return Err(format!(
+                            "unknown unlockConstraint ascendancy `{asc}` on passive {gid}"
+                        ));
+                    }
+                    uc.nodes.sort_unstable();
+                    uc.nodes.dedup();
+                    if uc.ascendancy.is_none() && uc.nodes.is_empty() {
+                        return Err(format!("empty unlockConstraint on passive {gid}"));
+                    }
+                    unlock_constraints.insert(gid, uc);
+                }
+            } else if node.unlock_constraint.is_some() {
+                return Err(format!(
+                    "skipped tree node {k} carries unexpected unlockConstraint"
+                ));
             }
         }
     }
@@ -64,6 +94,7 @@ pub(super) fn compile_passives(
             is_notable: ps.is_notable,
             is_jewel_socket: ps.is_jewel_socket,
             ascendancy,
+            unlock_constraint: None,
             connections,
             stats: stats_by_def_row.get(&row).cloned().unwrap_or_default(),
             pos: node_positions.get(&gid).copied(),
@@ -97,7 +128,7 @@ pub(super) fn compile_passives(
         }
         push(gid, row, Vec::new())?;
     }
-    for node in &out {
+    for node in &mut out {
         for &target in &node.connections {
             graph_ids.contains(&target).ok_or_else(|| {
                 format!(
@@ -106,6 +137,22 @@ pub(super) fn compile_passives(
                 )
             })?;
         }
+        if let Some(uc) = unlock_constraints.remove(&node.graph_id) {
+            for &req in &uc.nodes {
+                graph_ids.contains(&req).ok_or_else(|| {
+                    format!(
+                        "unlockConstraint on passive {} references unknown graph_id {req}",
+                        node.graph_id
+                    )
+                })?;
+            }
+            node.unlock_constraint = Some(uc);
+        }
+    }
+    if let Some((gid, _)) = unlock_constraints.into_iter().next() {
+        return Err(format!(
+            "unlockConstraint on unknown passive graph_id {gid}"
+        ));
     }
     let names = facts.table::<Character>("Characters")?.index(|v| v.name);
     let mut overrides = ClassOverrides::new();
@@ -130,7 +177,23 @@ pub(super) fn compile_base_items(
     facts: &Facts,
     base_doc: TableDoc<BaseItemRow>,
     mod_ids_by_row: &BTreeMap<usize, String>,
-) -> Result<Vec<BaseItemRecord>, String> {
+    socketable_classes: &BTreeSet<u16>,
+    skill_gem_effects: &BTreeMap<usize, Vec<String>>,
+) -> Result<(Vec<BaseItemRecord>, BTreeMap<String, ItemGrantedSkill>), String> {
+    let tags_by_row = facts.ids("Tags")?;
+    let item_classes = facts.ids("ItemClasses")?;
+    let body_armour_classes: BTreeSet<u16> = item_classes
+        .iter()
+        .filter(|(_, id)| id.as_str() == "Body Armour")
+        .map(|(&row, _)| u16::try_from(row).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    let two_hand_classes: BTreeSet<u16> = facts
+        .table::<WieldableClassRow>("WieldableClasses")?
+        .rows
+        .into_iter()
+        .filter_map(|r| r.values.two_weapon_slots.then_some(r.values.item_class?))
+        .collect();
+
     let weapon_doc = facts.table::<WeaponTypeRow>("WeaponTypes")?;
     let armour_doc = facts.table::<ArmourTypeRow>("ArmourTypes")?;
     let sh_doc = facts.table::<ShieldTypeRow>("ShieldTypes")?;
@@ -193,6 +256,72 @@ pub(super) fn compile_base_items(
         }
     }
 
+    let base_ids_by_row: BTreeMap<usize, &str> = base_doc
+        .rows
+        .iter()
+        .filter(|r| !r.values.id.is_empty())
+        .map(|r| (r.row, r.values.id.as_str()))
+        .collect();
+    let mut granted_by_base: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut item_granted_skills: BTreeMap<String, ItemGrantedSkill> = BTreeMap::new();
+    for r in facts
+        .table::<ItemInherentSkillRow>("ItemInherentSkills")?
+        .rows
+    {
+        let v = r.values;
+        let bt_row = v
+            .base_item_type
+            .ok_or_else(|| format!("ItemInherentSkills row {} missing BaseItemType", r.row))?;
+        let &base_id = base_ids_by_row.get(&bt_row).ok_or_else(|| {
+            format!(
+                "ItemInherentSkills row {} references unknown BaseItemType row {bt_row}",
+                r.row
+            )
+        })?;
+        if v.skills_granted.is_empty() {
+            return Err(format!(
+                "ItemInherentSkills row {} ({base_id}) has empty SkillsGranted",
+                r.row
+            ));
+        }
+        let base_grants = granted_by_base.entry(bt_row).or_default();
+        for sg_row in v.skills_granted {
+            let effs = skill_gem_effects.get(&sg_row).ok_or_else(|| {
+                format!(
+                    "ItemInherentSkills row {} ({base_id}) references unknown SkillGem row {sg_row}",
+                    r.row
+                )
+            })?;
+            if effs.is_empty() {
+                return Err(format!(
+                    "ItemInherentSkills row {} ({base_id}) SkillGem row {sg_row} grants no effect",
+                    r.row
+                ));
+            }
+            for effect_id in effs {
+                if !base_grants.contains(effect_id) {
+                    base_grants.push(effect_id.clone());
+                }
+                let entry = item_granted_skills
+                    .entry(effect_id.clone())
+                    .or_insert_with(|| ItemGrantedSkill {
+                        base_items: Vec::new(),
+                        no_reservation: v.no_reservation,
+                    });
+                if entry.no_reservation != v.no_reservation {
+                    return Err(format!(
+                        "conflicting ItemInherentSkills.NoReservation for effect `{effect_id}`"
+                    ));
+                }
+                entry.base_items.push(base_id.to_owned());
+            }
+        }
+    }
+    for grant in item_granted_skills.values_mut() {
+        grant.base_items.sort();
+        grant.base_items.dedup();
+    }
+
     let flasks = compile_flasks(facts, &base_doc)?;
     let mut out = Vec::with_capacity(base_doc.rows.len());
     for r in base_doc.rows {
@@ -210,19 +339,48 @@ pub(super) fn compile_base_items(
             })?;
             implicit_mods.push(mod_id.clone());
         }
+        let mut tag_names = Vec::with_capacity(v.tags.len());
+        for tag_fk in v.tags {
+            let tag = tags_by_row.get(&tag_fk).ok_or_else(|| {
+                format!(
+                    "BaseItemTypes.json row {} ({}) references unknown Tags row {tag_fk}",
+                    r.row, v.id
+                )
+            })?;
+            tag_names.push(tag.as_str());
+        }
+        let has_tag = |name: &str| tag_names.contains(&name);
+        let hidden = has_tag("runeforged")
+            || has_tag("demigods")
+            || (has_tag("not_for_sale") && !has_tag("jewel"))
+            || v.id.contains("Unique")
+            || v.id.contains("Verisium");
+        let item_class = v.item_class.unwrap_or(0);
+        let max_sockets = if !socketable_classes.contains(&item_class) {
+            0
+        } else if body_armour_classes.contains(&item_class)
+            || two_hand_classes.contains(&item_class)
+        {
+            2
+        } else {
+            1
+        };
         out.push(BaseItemRecord {
             id: v.id,
             name: v.name,
-            item_class: v.item_class.unwrap_or(0),
+            item_class,
             drop_level: v.drop_level.unwrap_or(0),
             implicit_mods,
             weapon: weapons.get(&r.row).copied(),
             armour: armours.get(&r.row).copied(),
             flask: flasks.get(&r.row).copied(),
             req_str: req_strs.get(&r.row).copied().unwrap_or(0),
+            hidden,
+            max_sockets,
+            granted_skills: granted_by_base.remove(&r.row).unwrap_or_default(),
         });
     }
-    Ok(out)
+    Ok((out, item_granted_skills))
 }
 
 fn compile_flasks(
@@ -627,6 +785,23 @@ pub(super) struct BaseItemRow {
     drop_level: Option<u16>,
     #[serde(rename = "Implicit_Mods", default)]
     implicit_mods: Vec<usize>,
+    #[serde(default)]
+    tags: Vec<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WieldableClassRow {
+    item_class: Option<u16>,
+    two_weapon_slots: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct ItemInherentSkillRow {
+    base_item_type: Option<usize>,
+    skills_granted: Vec<usize>,
+    no_reservation: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -653,14 +828,19 @@ struct ShieldTypeRow {
 struct OfficialTreeDoc {
     #[serde(default)]
     nodes: BTreeMap<String, OfficialTreeNode>,
+    #[serde(default, rename = "skillOverrides")]
+    skill_overrides: BTreeMap<u32, OfficialTreeNode>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OfficialTreeNode {
     #[serde(default)]
     x: Option<f64>,
     #[serde(default)]
     y: Option<f64>,
+    #[serde(default)]
+    unlock_constraint: Option<UnlockConstraint>,
 }
 
 #[derive(Default, Deserialize)]

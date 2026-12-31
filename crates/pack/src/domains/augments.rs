@@ -52,6 +52,7 @@ struct Grant {
 pub(crate) struct BaseInputs {
     pub implicits: BTreeSet<usize>,
     pub augments: BTreeMap<String, Vec<SocketGrant>>,
+    pub socketable_classes: BTreeSet<u16>,
 }
 
 pub(crate) fn base_inputs(
@@ -109,6 +110,9 @@ pub(crate) fn base_inputs(
         }
         if targets.is_empty() && c.id != "All" {
             return Err(format!("unknown socketable target for {}", c.id));
+        }
+        if c.id != "All" {
+            out.socketable_classes.extend(targets.iter().copied());
         }
         classes.insert(
             row.row,

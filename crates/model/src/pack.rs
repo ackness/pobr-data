@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::pack_domains::{
     ArmourProps, BaseItemRecord, FlaskProps, MonsterLevelRecord, MonsterVarietyRecord,
-    PassiveNodeRecord, SkillLevelRecord, WeaponProps,
+    PassiveNodeRecord, SkillLevelRecord, UnlockConstraint, WeaponProps,
 };
 
 pub const PACK_SCHEMA_VERSION: u32 = 18;
@@ -133,6 +133,12 @@ pub struct SkillStatSetRecord {
     /// Additional active effect IDs granted by this gem/support from `GemEffects.AdditionalGrantedEffects`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_granted_effects: Vec<String>,
+    /// Support gem family IDs from `SupportGems.Family` -> `SupportGemFamily.Id` for mutual-exclusivity checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gem_families: Vec<String>,
+    /// True when every `SkillGems` row linked to this effect has empty `CraftingTypes` (cannot be cut from uncut gems).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncraftable_gem: bool,
 }
 
 impl SkillLevelRecord {
@@ -337,6 +343,24 @@ pub struct Affinities {
     pub choices: BTreeMap<String, BTreeMap<u16, Affinity>>,
 }
 
+/// Inherent item-granted skill linkage compiled from `ItemInherentSkills`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemGrantedSkill {
+    /// Sorted `BaseItemTypes.Id` values whose `ItemInherentSkills` row grants this effect.
+    pub base_items: Vec<String>,
+    /// True when `ItemInherentSkills.NoReservation` waives reservation on these base items.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_reservation: bool,
+}
+
+/// Unique jewel socket cap from `UniqueJewelLimits` or native group rules (such as `Historic`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JewelLimit {
+    pub limit: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GamePack {
@@ -373,6 +397,12 @@ pub struct GamePack {
     pub specific_gems: BTreeMap<u16, String>,
     /// Tree effect ID -> native grant and optional generic effect for the same ActiveSkill.
     pub passive_skills: BTreeMap<u32, (String, Option<String>)>,
+    /// `GrantedEffects.Id` -> inherent base-item grant metadata from `ItemInherentSkills`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_granted_skills: BTreeMap<String, ItemGrantedSkill>,
+    /// Unique jewel name (`Words.Text`) or native Historic identity -> socket limit rule.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub jewel_limits: BTreeMap<String, JewelLimit>,
 }
 
 pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {
@@ -439,6 +469,43 @@ impl GamePack {
             .flatten()
             .all(|(&node, &effect)| pack.passive(node).is_some() && pack.passive(effect).is_some())
             .ok_or("invalid class passive replacement")?;
+        pack.passives
+            .iter()
+            .filter_map(|p| p.unlock_constraint.as_ref())
+            .all(|uc| {
+                uc.ascendancy.as_deref().is_none_or(|a| !a.is_empty())
+                    && (uc.ascendancy.is_some() || !uc.nodes.is_empty())
+                    && uc.nodes.iter().all(|&id| pack.passive(id).is_some())
+            })
+            .ok_or("invalid passive unlock_constraint")?;
+        pack.base_items
+            .iter()
+            .all(|b| {
+                b.max_sockets <= 2
+                    && b.granted_skills
+                        .iter()
+                        .all(|id| pack.primary_skill_set(id).is_some())
+            })
+            .ok_or("invalid base item socket cap or granted skill")?;
+        pack.item_granted_skills
+            .iter()
+            .all(|(effect_id, grant)| {
+                pack.primary_skill_set(effect_id).is_some()
+                    && !grant.base_items.is_empty()
+                    && grant
+                        .base_items
+                        .iter()
+                        .all(|base_id| pack.base_item(base_id).is_some())
+            })
+            .ok_or("invalid item_granted_skills reference")?;
+        pack.jewel_limits
+            .iter()
+            .all(|(id, rule)| {
+                !id.is_empty()
+                    && rule.limit > 0
+                    && rule.group.as_deref().is_none_or(|g| !g.is_empty())
+            })
+            .ok_or("invalid jewel_limits entry")?;
         Ok(pack)
     }
 

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pobr_data_model::GamePack;
+use pobr_data_model::{GamePack, UnlockConstraint};
 use serde::{Deserialize, Serialize};
 
 use crate::{ActiveSkillRow, GemGrant, StatSetRow, TableDoc};
@@ -57,6 +57,8 @@ pub struct UiPassiveNode {
     pub effect: UiPassiveEffect,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asc: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlock_constraint: Option<UnlockConstraint>,
     pub x: f64,
     pub y: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -116,6 +118,10 @@ pub struct UiSkillEntry {
     pub allowed: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gem_families: Vec<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub uncraftable_gem: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,6 +130,12 @@ pub struct UiBaseItem {
     pub name: String,
     pub slot_group: &'static str,
     pub drop_level: u16,
+    #[serde(skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    #[serde(skip_serializing_if = "pobr_data_model::pack_domains::is_zero")]
+    pub max_sockets: u8,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub granted_skills: Vec<String>,
     /// `[damage_min, damage_max, crit_bp, speed_ms]`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weapon: Option<[i32; 4]>,
@@ -365,6 +377,7 @@ pub(super) fn compile(
             is_attr: ps.is_some_and(|p| p.is_attribute),
             effect,
             asc: node.ascendancy_id.clone(),
+            unlock_constraint: pack.passive(gid).and_then(|p| p.unlock_constraint.clone()),
             x: (x * 10.0).round() / 10.0,
             y: (y * 10.0).round() / 10.0,
             out,
@@ -531,6 +544,8 @@ pub(super) fn compile(
             support_text: gm.and_then(|g| g.support_text.clone()),
             allowed: ss.allowed_skill_types.clone(),
             excluded: ss.excluded_skill_types.clone(),
+            gem_families: ss.gem_families.clone(),
+            uncraftable_gem: ss.uncraftable_gem,
         });
     }
     skills.sort_by(|a, b| {
@@ -552,6 +567,9 @@ pub(super) fn compile(
                 name: b.name.clone(),
                 slot_group,
                 drop_level: b.drop_level,
+                hidden: b.hidden,
+                max_sockets: b.max_sockets,
+                granted_skills: b.granted_skills.clone(),
                 weapon: b
                     .weapon
                     .map(|w| [w.damage_min, w.damage_max, w.crit_chance, w.speed_ms]),

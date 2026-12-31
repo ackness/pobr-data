@@ -6,8 +6,8 @@ mod ui_catalog;
 pub use ui_catalog::UiCatalog;
 
 use pobr_data_model::pack::{
-    CsdBranch, CsdRecord, GamePack, ModRecord, ModStatRange, PACK_SCHEMA_VERSION, PackMeta,
-    SkillStatSetRecord, StatRecord,
+    CsdBranch, CsdRecord, GamePack, JewelLimit, ModRecord, ModStatRange, PACK_SCHEMA_VERSION,
+    PackMeta, SkillStatSetRecord, StatRecord,
 };
 use pobr_data_model::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
 use serde::Deserialize;
@@ -536,8 +536,9 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
     if gems.is_none() {
         return Err(format!("missing verified member: {SKILL_GEMS}"));
     }
-    let (gem_effects, mut grants) =
+    let (gem_effects, mut grants, skill_gem_effects) =
         compile_gem_effects(&facts, gems.as_ref(), &bases, &active_skills, &effects)?;
+    compile_support_families(&facts, &skill_gem_effects, &effects, &mut grants)?;
     let gem_bases: BTreeMap<_, _> = gems
         .iter()
         .flat_map(|table| &table.rows)
@@ -580,8 +581,10 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         if let Some(grant) = grants.get_mut(&set.effect_id) {
             set.additional_granted_effects = std::mem::take(&mut grant.additional);
             set.gem_tags = grant.tags.take().unwrap_or_default();
+            set.uncraftable_gem = grant.saw_gem && !grant.any_craftable;
             if set.is_support {
                 set.support_colour = grant.colour;
+                set.gem_families = std::mem::take(&mut grant.families);
             }
         }
         if let Some(suffix) = pack_types.get(&set.effect_id) {
@@ -619,6 +622,14 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         }
     }
 
+    let (base_items, item_granted_skills) = domains::compile_base_items(
+        &facts,
+        base_table,
+        &mod_ids_by_row,
+        &base_inputs.socketable_classes,
+        &skill_gem_effects,
+    )?;
+
     let mut pack = GamePack {
         meta: PackMeta {
             schema_version: PACK_SCHEMA_VERSION,
@@ -638,7 +649,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         skill_sets,
         passives,
         class_overrides,
-        base_items: domains::compile_base_items(&facts, base_table, &mod_ids_by_row)?,
+        base_items,
         socket_grants: base_inputs.augments,
         buff_templates: domains::player_buffs(&facts, &stat_by_row)?,
         skill_levels: domains::compile_skill_levels(&facts, &effects, &stat_by_row)?,
@@ -653,6 +664,8 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         gem_effects,
         specific_gems,
         passive_skills,
+        item_granted_skills,
+        jewel_limits: BTreeMap::new(),
     };
     compile_jewels(&mut pack, &facts, &passive_rows)?;
     pack.sort_for_lookup();
@@ -1056,6 +1069,26 @@ struct JewelSlotRow {
     slot: Option<usize>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WordTextRow {
+    text: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct UniqueJewelLimitRow {
+    jewel_name: Option<usize>,
+    limit: i32,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct SupportGemRow {
+    skill_gem: Option<usize>,
+    family: Vec<usize>,
+}
+
 fn compile_constants(
     facts: &Facts,
 ) -> Result<pobr_data_model::pack_domains::GameConstants, String> {
@@ -1112,6 +1145,122 @@ fn compile_jewels(
         }
     }
     pack.jewel_slots.sort_unstable();
+    let words = facts.table::<WordTextRow>("Words")?.index(|r| r.text);
+    for r in facts
+        .table::<UniqueJewelLimitRow>("UniqueJewelLimits")?
+        .rows
+    {
+        let v = r.values;
+        let word_fk = v
+            .jewel_name
+            .ok_or_else(|| format!("UniqueJewelLimits row {} missing JewelName", r.row))?;
+        let name = words
+            .get(&word_fk)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "UniqueJewelLimits row {} references unknown or empty Words row {word_fk}",
+                    r.row
+                )
+            })?;
+        let limit = u8::try_from(v.limit)
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or_else(|| format!("invalid jewel limit {} for `{name}`", v.limit))?;
+        if pack
+            .jewel_limits
+            .insert(name.clone(), JewelLimit { limit, group: None })
+            .is_some()
+        {
+            return Err(format!("duplicate UniqueJewelLimits entry `{name}`"));
+        }
+    }
+    const HISTORIC_STAT: &str = "local_is_alternate_tree_jewel";
+    const TIMELESS_BASE: &str = "Metadata/Items/Jewels/JewelTimeless";
+    if pack.stats.iter().any(|s| s.id == HISTORIC_STAT) {
+        pack.jewel_limits.insert(
+            HISTORIC_STAT.into(),
+            JewelLimit {
+                limit: 1,
+                group: Some("Historic".into()),
+            },
+        );
+    }
+    if pack.base_items.iter().any(|b| b.id == TIMELESS_BASE) {
+        pack.jewel_limits.insert(
+            TIMELESS_BASE.into(),
+            JewelLimit {
+                limit: 1,
+                group: Some("Historic".into()),
+            },
+        );
+    }
+    Ok(())
+}
+
+fn compile_support_families(
+    facts: &Facts,
+    skill_gem_effects: &BTreeMap<usize, Vec<String>>,
+    effects: &BTreeMap<usize, GrantedEffectRow>,
+    grants: &mut BTreeMap<String, GemGrant>,
+) -> Result<(), String> {
+    let families = facts.ids("SupportGemFamily")?;
+    let is_support_by_id: BTreeMap<&str, bool> = effects
+        .values()
+        .map(|ge| (ge.id.as_str(), ge.is_support))
+        .collect();
+    for r in facts.table::<SupportGemRow>("SupportGems")?.rows {
+        let v = r.values;
+        if v.family.is_empty() {
+            continue;
+        }
+        let sg_row = v
+            .skill_gem
+            .ok_or_else(|| format!("SupportGems row {} missing SkillGem", r.row))?;
+        let effs = skill_gem_effects.get(&sg_row).ok_or_else(|| {
+            format!(
+                "SupportGems row {} references unknown SkillGem row {sg_row}",
+                r.row
+            )
+        })?;
+        if effs.is_empty() {
+            return Err(format!(
+                "SupportGems row {} SkillGem row {sg_row} grants no effect",
+                r.row
+            ));
+        }
+        let mut resolved = Vec::with_capacity(v.family.len());
+        for fam_row in v.family {
+            let id = families
+                .get(&fam_row)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    format!(
+                        "SupportGems row {} references unknown or empty SupportGemFamily row {fam_row}",
+                        r.row
+                    )
+                })?;
+            resolved.push(id.clone());
+        }
+        for eff_id in effs {
+            if !is_support_by_id
+                .get(eff_id.as_str())
+                .copied()
+                .unwrap_or(false)
+            {
+                return Err(format!(
+                    "SupportGems row {} attaches family to non-support effect `{eff_id}`",
+                    r.row
+                ));
+            }
+            let grant = grants.entry(eff_id.clone()).or_default();
+            grant.families.extend(resolved.iter().cloned());
+        }
+    }
+    for grant in grants.values_mut() {
+        grant.families.sort();
+        grant.families.dedup();
+    }
     Ok(())
 }
 
@@ -1120,6 +1269,7 @@ fn compile_jewels(
 struct SkillGemLinkRow {
     gem_colour: Option<u8>,
     base_item_type: Option<usize>,
+    crafting_types: Vec<usize>,
     gem_effects: Vec<usize>,
 }
 
@@ -1141,9 +1291,16 @@ struct GemGrant {
     support_text: Option<String>,
     additional: Vec<String>,
     tags: Option<Vec<String>>,
+    families: Vec<String>,
+    saw_gem: bool,
+    any_craftable: bool,
 }
 
-type GemEffectsCompiled = (BTreeMap<String, String>, BTreeMap<String, GemGrant>);
+type GemEffectsCompiled = (
+    BTreeMap<String, String>,
+    BTreeMap<String, GemGrant>,
+    BTreeMap<usize, Vec<String>>,
+);
 
 fn compile_gem_effects(
     facts: &Facts,
@@ -1179,6 +1336,7 @@ fn compile_gem_effects(
     }
 
     let mut grants = BTreeMap::<String, GemGrant>::new();
+    let mut skill_gem_effects = BTreeMap::<usize, Vec<String>>::new();
     // SkillGems BaseItemType -> primary GrantedEffects.Id (covers every active & support gem).
     if let Some(gems) = gems
         && let Some(links) = facts.optional_json::<TableDoc<GemEffectLinkRow>>("GemEffects")?
@@ -1215,13 +1373,21 @@ fn compile_gem_effects(
         for r in &gems.rows {
             let gem = &r.values;
             let colour = gem.gem_colour.unwrap_or_default();
-            let Some(base) = gem.base_item_type.and_then(|k| bases.get(&k)) else {
-                continue;
-            };
+            let craftable = !gem.crafting_types.is_empty();
+            let mut linked_ids = Vec::new();
+            let base = gem.base_item_type.and_then(|k| bases.get(&k));
             for (effect, name, text) in gem.gem_effects.iter().filter_map(|k| by_row.get(k)) {
                 let id = &effect.id;
-                map.entry(base.id.clone()).or_insert_with(|| id.clone());
+                if !linked_ids.contains(id) {
+                    linked_ids.push(id.clone());
+                }
                 let grant = grants.get_mut(id).unwrap();
+                grant.saw_gem = true;
+                grant.any_craftable |= craftable;
+                let Some(base) = base else {
+                    continue;
+                };
+                map.entry(base.id.clone()).or_insert_with(|| id.clone());
                 if grant.base_id.is_some() && grant.colour != colour && effect.is_support {
                     return Err(format!("conflicting support gem colours for {id}"));
                 }
@@ -1237,7 +1403,8 @@ fn compile_gem_effects(
                     grant.support_text = (!text.is_empty()).then(|| text.clone());
                 }
             }
+            skill_gem_effects.insert(r.row, linked_ids);
         }
     }
-    Ok((map, grants))
+    Ok((map, grants, skill_gem_effects))
 }

@@ -20,9 +20,9 @@ The [Rust model](crates/model) supplies the JSON types and validation used by bo
 
 | Member | Reader | Purpose |
 | --- | --- | --- |
-| `game-pack.json` | CLI, WASM | International IDs, skill levels, native stats, grants, equipment, passive graph, per-mod Affinity tags, alternate quality stats and game constants, schema 18 |
+| `game-pack.json` | CLI, WASM | International IDs, skill levels, native stats, grants, support gem families, equipment obtainability/sockets/inherent skills, passive graph and unlock constraints, jewel limits, per-mod Affinity tags, alternate quality stats and game constants, schema 18 |
 | `locale-{en,zh-CN,zh-TW}.json` | CLI, WASM, Web | Localized names, clipboard descriptions, skill descriptions, keyword definitions and Affinity bonuses, schema 2 |
-| `ui-catalog.json` | Web | Skills, classes, ascendancy variants, passive positions, anoint recipes, bases and minions, schema 1 |
+| `ui-catalog.json` | Web | Skills, classes, ascendancy variants, passive positions, unlock constraints, anoint recipes, base obtainability/sockets/grants and minions, schema 1 |
 | `display-{zh-CN,zh-TW}.json` | Web | Labels, support text and indexed roll templates |
 | `craft-mods.json`, `socketables.json` | Web | Crafting pools, runes and soul cores |
 | `art/manifest.json`, `art/sheets/*.webp` | Web | Atlas regions, file hashes and images |
