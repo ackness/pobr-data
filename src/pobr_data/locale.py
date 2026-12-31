@@ -301,7 +301,7 @@ def affinity_bonuses(game, locale, labels):
 def ensure_recipe_entries(catalog, en_bases, loc_bases, entries, lang):
     """Ensure every passive anoint emotion name has a localized display entry."""
     needed = {emotion for passive in catalog.get("passives", ()) for emotion in passive.get("recipe", ())}
-    missing = needed - entries.keys()
+    missing = {e for e in needed if not isinstance(entries.get(e), str) or not entries[e].strip()}
     if not missing:
         return
     by_name = defaultdict(set)
@@ -309,7 +309,8 @@ def ensure_recipe_entries(catalog, en_bases, loc_bases, entries, lang):
         if (
             base_id.startswith("Metadata/Items/Currency/")
             and en_name in missing
-            and (localized := loc_bases.get(base_id))
+            and isinstance(localized := loc_bases.get(base_id), str)
+            and localized.strip()
         ):
             by_name[en_name].add(localized)
     for name in sorted(missing):

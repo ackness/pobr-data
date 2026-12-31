@@ -528,12 +528,20 @@ class Inputs(unittest.TestCase):
             "Metadata/Items/Currency/DistilledEmotion5": "液化嫉妒",
             "Metadata/Items/Amulets/Other": "其他",
         }
-        entries = {"Diluted Liquid Ire": "稀释的液化愤怒"}
+        entries = {"Diluted Liquid Ire": "稀释的液化愤怒", "Liquid Envy": "   "}
         ensure_recipe_entries(catalog, en_bases, loc_bases, entries, "zh-CN")
         self.assertEqual(entries["Liquid Envy"], "液化嫉妒")
 
         with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
             ensure_recipe_entries(catalog, en_bases, {}, {}, "zh-CN")
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            ensure_recipe_entries(
+                catalog,
+                en_bases,
+                {**loc_bases, "Metadata/Items/Currency/DistilledEmotion5": "   "},
+                {"Diluted Liquid Ire": "稀释的液化愤怒"},
+                "zh-CN",
+            )
         with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
             ensure_recipe_entries(
                 catalog,

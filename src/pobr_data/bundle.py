@@ -296,8 +296,13 @@ def verify(archive, *, current=False):
                     "#" in t or re.search(r"\{[:}]", t) for t in display["templates"].values()
                 ):
                     raise ValueError("missing or unresolved translations")
-                if recipe_emotions and not recipe_emotions <= display.get("entries", {}).keys():
-                    raise ValueError(f"missing passive recipe translations in display-{lang}.json")
+                if recipe_emotions:
+                    display_entries = display.get("entries")
+                    if not isinstance(display_entries, dict) or not all(
+                        isinstance(display_entries.get(e), str) and display_entries[e].strip()
+                        for e in recipe_emotions
+                    ):
+                        raise ValueError(f"missing passive recipe translations in display-{lang}.json")
         if (current or help_locales) and help_locales != len(LOCALES):
             raise ValueError("missing item help in one or more locales")
         if (current or skill_csd_locales) and skill_csd_locales != len(LOCALES):

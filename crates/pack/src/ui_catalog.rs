@@ -162,6 +162,7 @@ fn currency_recipe_names(pack: &GamePack) -> BTreeMap<String, Option<&str>> {
     for base in &pack.base_items {
         if !base.id.starts_with("Metadata/Items/Currency/")
             || base.name.is_empty()
+            || base.name.trim() != base.name
             || base.name.starts_with("[DNT")
         {
             continue;
@@ -306,18 +307,26 @@ pub(super) fn compile(
     let mut passives: Vec<UiPassiveNode> = Vec::with_capacity(ot.nodes.len());
     let mut placed_ids: BTreeSet<u32> = BTreeSet::new();
     for (k, node) in &ot.nodes {
-        if k == "root" {
+        let skipped_reason = if k == "root" {
+            Some("root")
+        } else if k.parse::<u32>().is_err() {
+            Some("non-numeric key")
+        } else if !matches!((node.x, node.y), (Some(x), Some(y)) if x.is_finite() && y.is_finite())
+        {
+            Some("missing or non-finite coordinates")
+        } else {
+            None
+        };
+        if let Some(reason) = skipped_reason {
+            if !node.recipe.is_empty() {
+                return Err(format!(
+                    "skipped tree node {k} ({reason}) carries unexpected anoint recipe"
+                ));
+            }
             continue;
         }
-        let Ok(gid) = k.parse::<u32>() else {
-            continue;
-        };
-        let (Some(x), Some(y)) = (node.x, node.y) else {
-            continue;
-        };
-        if !x.is_finite() || !y.is_finite() {
-            continue;
-        }
+        let gid = k.parse::<u32>().expect("validated numeric node key");
+        let (x, y) = (node.x.expect("validated x"), node.y.expect("validated y"));
         for &i in &node.class_start_index {
             class_starts
                 .insert(i, gid)
