@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use crate::pack_domains::{
-    ArmourProps, BaseItemRecord, FlaskProps, MonsterLevelRecord, MonsterVarietyRecord,
-    PassiveNodeRecord, SkillLevelRecord, UnlockConstraint, WeaponProps,
+    ArmourProps, BaseItemRecord, ClassRecord, FlaskProps, ItemClassRecord, MonsterLevelRecord,
+    MonsterVarietyRecord, PassiveNodeRecord, SkillLevelRecord, UnlockConstraint, WeaponProps,
 };
 
 pub const PACK_SCHEMA_VERSION: u32 = 18;
@@ -50,6 +50,9 @@ pub struct ModRecord {
     /// `None` only on older schema-18 packs that predate per-mod affinity tags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub affinity_tags: Option<u32>,
+    /// Native `Mods.Families` row IDs for mod-group mutual-exclusivity checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub families: Vec<u32>,
 }
 
 impl ModRecord {
@@ -136,6 +139,12 @@ pub struct SkillStatSetRecord {
     /// Support gem family IDs from `SupportGems.Family` -> `SupportGemFamily.Id` for mutual-exclusivity checks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gem_families: Vec<String>,
+    /// True for Lineage support gems (`SupportGems.IsLineage`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_lineage: bool,
+    /// Native `SkillGems.CraftingTypes` row IDs indicating which uncut gem pools can craft this skill.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crafting_types: Vec<u16>,
     /// True when every `SkillGems` row linked to this effect has empty `CraftingTypes` (cannot be cut from uncut gems).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncraftable_gem: bool,
@@ -316,6 +325,8 @@ pub struct SocketGrant {
     pub kind: String,
     pub category: String,
     pub classes: Vec<u16>,
+    #[serde(default, skip_serializing_if = "crate::pack_domains::is_zero")]
+    pub required_level: u16,
     pub effect_stat: Option<String>,
     pub stats: Vec<(String, i32, bool)>,
     pub bonded: Vec<(String, i32, bool)>,
@@ -370,9 +381,15 @@ pub struct GamePack {
     pub csd: Vec<CsdRecord>,
     pub skill_sets: Vec<SkillStatSetRecord>,
     pub passives: Vec<PassiveNodeRecord>,
+    /// Playable class starting attributes, passive tree start node, and ascendancy IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, ClassRecord>,
     /// Class effects replace the definition, never its position or graph identity.
     pub class_overrides: BTreeMap<String, BTreeMap<u32, u32>>,
     pub base_items: Vec<BaseItemRecord>,
+    /// Native `ItemClasses` row index -> class ID, display name, 2H flag, socket cap, and flags.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_classes: BTreeMap<u16, ItemClassRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub socket_grants: BTreeMap<String, Vec<SocketGrant>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -391,6 +408,9 @@ pub struct GamePack {
     /// Native size ID -> [radius, ring inner, ring outer] in passive tree coordinates.
     pub jewel_radii: BTreeMap<String, [u16; 3]>,
     pub constants: crate::pack_domains::GameConstants,
+    /// Complete official `GameConstants` map (`Id` -> `Value / Divisor`) for mechanics beyond the fixed subset.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_constants: BTreeMap<String, f64>,
     /// `BaseItemTypes.Id` (gem) or `ActiveSkills.Id` -> primary `GrantedEffects.Id`.
     pub gem_effects: BTreeMap<String, String>,
     /// Native SkillGemsForUniqueStat.Index -> gem BaseItemTypes.Id.
@@ -463,7 +483,16 @@ impl GamePack {
             .all(|(index, id)| *index > 0 && pack.gem_effects.contains_key(id))
             .ok_or("invalid specific gem reference")?;
         pack.constants.validate()?;
+        pack.extra_constants
+            .iter()
+            .all(|(k, v)| !k.is_empty() && v.is_finite())
+            .ok_or("invalid extra_constants entry")?;
         pack.sort_for_lookup();
+        pack.classes
+            .values()
+            .filter_map(|c| c.start_node)
+            .all(|gid| pack.passive(gid).is_some())
+            .ok_or("invalid class start_node")?;
         pack.class_overrides
             .values()
             .flatten()
@@ -478,6 +507,15 @@ impl GamePack {
                     && uc.nodes.iter().all(|&id| pack.passive(id).is_some())
             })
             .ok_or("invalid passive unlock_constraint")?;
+        pack.passives
+            .iter()
+            .filter_map(|p| p.multiple_choice_parent)
+            .all(|parent| pack.passive(parent).is_some())
+            .ok_or("invalid passive multiple_choice_parent")?;
+        pack.item_classes
+            .values()
+            .all(|c| !c.id.is_empty() && c.max_sockets <= 2)
+            .ok_or("invalid item_classes entry")?;
         pack.base_items
             .iter()
             .all(|b| {

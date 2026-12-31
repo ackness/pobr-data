@@ -284,6 +284,13 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
                 is_local: *is_local,
             });
         }
+        let mut families: Vec<u32> = v
+            .families
+            .into_iter()
+            .map(|f| u32::try_from(f).map_err(|_| format!("invalid Mods.Families value {f}")))
+            .collect::<Result<_, _>>()?;
+        families.sort_unstable();
+        families.dedup();
         let record = ModRecord {
             id,
             domain: v.domain,
@@ -291,6 +298,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
             level: v.level,
             stats: mod_stats,
             affinity_tags: Some(mask),
+            families,
         };
         if !player_mod || record.is_stolen_modifier() {
             mods.push(record);
@@ -574,17 +582,19 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
     let passive_rows = facts
         .table::<domains::PassiveSkillRow>("PassiveSkills")?
         .index(|v| v);
-    let (passives, class_overrides) = domains::compile_passives(&facts, &passive_rows)?;
+    let (passives, class_overrides, classes) = domains::compile_passives(&facts, &passive_rows)?;
     let monster_varieties = domains::compile_monster_varieties(&facts, &effects)?;
 
     for set in skill_sets.iter_mut().filter(|s| s.is_primary) {
         if let Some(grant) = grants.get_mut(&set.effect_id) {
             set.additional_granted_effects = std::mem::take(&mut grant.additional);
             set.gem_tags = grant.tags.take().unwrap_or_default();
-            set.uncraftable_gem = grant.saw_gem && !grant.any_craftable;
+            set.crafting_types = std::mem::take(&mut grant.crafting_types);
+            set.uncraftable_gem = grant.saw_gem && set.crafting_types.is_empty();
             if set.is_support {
                 set.support_colour = grant.colour;
                 set.gem_families = std::mem::take(&mut grant.families);
+                set.is_lineage = grant.is_lineage;
             }
         }
         if let Some(suffix) = pack_types.get(&set.effect_id) {
@@ -622,7 +632,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         }
     }
 
-    let (base_items, item_granted_skills) = domains::compile_base_items(
+    let (base_items, item_classes, item_granted_skills) = domains::compile_base_items(
         &facts,
         base_table,
         &mod_ids_by_row,
@@ -630,6 +640,11 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         &skill_gem_effects,
     )?;
 
+    let buff_templates = domains::player_buffs(&facts, &stat_by_row)?;
+    let skill_levels = domains::compile_skill_levels(&facts, &effects, &stat_by_row)?;
+    let monster_levels = domains::compile_monster_levels(&facts)?;
+    let minion_level_scaling = domains::compile_minion_level_scaling(&facts)?;
+    let (constants, extra_constants) = compile_constants(&facts)?;
     let mut pack = GamePack {
         meta: PackMeta {
             schema_version: PACK_SCHEMA_VERSION,
@@ -648,19 +663,22 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         csd,
         skill_sets,
         passives,
+        classes,
         class_overrides,
         base_items,
+        item_classes,
         socket_grants: base_inputs.augments,
-        buff_templates: domains::player_buffs(&facts, &stat_by_row)?,
-        skill_levels: domains::compile_skill_levels(&facts, &effects, &stat_by_row)?,
-        monster_levels: domains::compile_monster_levels(&facts)?,
+        buff_templates,
+        skill_levels,
+        monster_levels,
         monster_varieties,
-        minion_level_scaling: domains::compile_minion_level_scaling(&facts)?,
+        minion_level_scaling,
         legacies,
         affinities,
         jewel_slots: Vec::new(),
         jewel_radii: BTreeMap::new(),
-        constants: compile_constants(&facts)?,
+        constants,
+        extra_constants,
         gem_effects,
         specific_gems,
         passive_skills,
@@ -735,6 +753,7 @@ pub(crate) struct TableRow<T> {
 #[serde(rename_all = "PascalCase", default)]
 struct ModRow {
     implicit_tags: Vec<usize>,
+    families: Vec<usize>,
     id: Option<String>,
     domain: u16,
     generation_type: u16,
@@ -1087,31 +1106,39 @@ struct UniqueJewelLimitRow {
 struct SupportGemRow {
     skill_gem: Option<usize>,
     family: Vec<usize>,
+    is_lineage: bool,
 }
 
 fn compile_constants(
     facts: &Facts,
-) -> Result<pobr_data_model::pack_domains::GameConstants, String> {
+) -> Result<
+    (
+        pobr_data_model::pack_domains::GameConstants,
+        BTreeMap<String, f64>,
+    ),
+    String,
+> {
     use serde::de::value::{Error, MapDeserializer};
     let table = facts.table::<GameConstant>("GameConstants")?;
     let mut values = BTreeMap::new();
     for row in table.rows {
         let c = row.values;
-        if c.divisor <= 0
-            || values
-                .insert(c.id, f64::from(c.value) / f64::from(c.divisor))
-                .is_some()
+        let val = f64::from(c.value) / f64::from(c.divisor);
+        if c.id.is_empty()
+            || c.divisor <= 0
+            || !val.is_finite()
+            || values.insert(c.id, val).is_some()
         {
             return Err(format!("invalid GameConstants row {}", row.row));
         }
     }
     let rules =
         pobr_data_model::pack_domains::GameConstants::deserialize(
-            MapDeserializer::<_, Error>::new(values.into_iter()),
+            MapDeserializer::<_, Error>::new(values.iter().map(|(k, v)| (k.as_str(), *v))),
         )
         .map_err(|e| format!("GameConstants: {e}"))?;
     rules.validate()?;
-    Ok(rules)
+    Ok((rules, values))
 }
 
 fn compile_jewels(
@@ -1211,7 +1238,7 @@ fn compile_support_families(
         .collect();
     for r in facts.table::<SupportGemRow>("SupportGems")?.rows {
         let v = r.values;
-        if v.family.is_empty() {
+        if v.family.is_empty() && !v.is_lineage {
             continue;
         }
         let sg_row = v
@@ -1255,6 +1282,7 @@ fn compile_support_families(
             }
             let grant = grants.entry(eff_id.clone()).or_default();
             grant.families.extend(resolved.iter().cloned());
+            grant.is_lineage |= v.is_lineage;
         }
     }
     for grant in grants.values_mut() {
@@ -1292,8 +1320,9 @@ struct GemGrant {
     additional: Vec<String>,
     tags: Option<Vec<String>>,
     families: Vec<String>,
+    crafting_types: Vec<u16>,
+    is_lineage: bool,
     saw_gem: bool,
-    any_craftable: bool,
 }
 
 type GemEffectsCompiled = (
@@ -1373,7 +1402,11 @@ fn compile_gem_effects(
         for r in &gems.rows {
             let gem = &r.values;
             let colour = gem.gem_colour.unwrap_or_default();
-            let craftable = !gem.crafting_types.is_empty();
+            let craft_types: Vec<u16> = gem
+                .crafting_types
+                .iter()
+                .map(|&ct| u16::try_from(ct).map_err(|_| format!("invalid CraftingTypes {ct}")))
+                .collect::<Result<_, _>>()?;
             let mut linked_ids = Vec::new();
             let base = gem.base_item_type.and_then(|k| bases.get(&k));
             for (effect, name, text) in gem.gem_effects.iter().filter_map(|k| by_row.get(k)) {
@@ -1383,7 +1416,7 @@ fn compile_gem_effects(
                 }
                 let grant = grants.get_mut(id).unwrap();
                 grant.saw_gem = true;
-                grant.any_craftable |= craftable;
+                grant.crafting_types.extend(&craft_types);
                 let Some(base) = base else {
                     continue;
                 };
@@ -1404,6 +1437,10 @@ fn compile_gem_effects(
                 }
             }
             skill_gem_effects.insert(r.row, linked_ids);
+        }
+        for grant in grants.values_mut() {
+            grant.crafting_types.sort_unstable();
+            grant.crafting_types.dedup();
         }
     }
     Ok((map, grants, skill_gem_effects))

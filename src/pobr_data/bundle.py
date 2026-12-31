@@ -283,6 +283,42 @@ def _valid_item_granted_skills(mapping, *, required):
     return not required or bool(mapping)
 
 
+def _valid_item_classes(mapping, *, required):
+    if mapping is None:
+        return not required
+    if not isinstance(mapping, dict):
+        return False
+    for key, entry in mapping.items():
+        if not isinstance(key, str) or not key.isdigit() or not isinstance(entry, dict):
+            return False
+        if not isinstance(entry.get("id"), str) or not entry["id"] or not isinstance(entry.get("name"), str):
+            return False
+        if "two_handed" in entry and not isinstance(entry["two_handed"], bool):
+            return False
+        if "max_sockets" in entry:
+            cap = entry["max_sockets"]
+            if not isinstance(cap, int) or isinstance(cap, bool) or not 0 <= cap <= 2:
+                return False
+    return not required or bool(mapping)
+
+
+def _valid_extra_constants(mapping, *, required):
+    if mapping is None:
+        return not required
+    if not isinstance(mapping, dict):
+        return False
+    for key, val in mapping.items():
+        if (
+            not isinstance(key, str)
+            or not key
+            or not isinstance(val, (int, float))
+            or isinstance(val, bool)
+            or not math.isfinite(val)
+        ):
+            return False
+    return not required or bool(mapping)
+
+
 def _valid_jewel_limits(mapping, *, required):
     if mapping is None:
         return not required
@@ -359,6 +395,10 @@ def verify(archive, *, current=False):
             raise ValueError("invalid or missing passive unlock_constraint")
         if not _valid_base_metadata(game.get("base_items", []), required=current):
             raise ValueError("invalid or missing base item metadata")
+        if not _valid_item_classes(game.get("item_classes"), required=current):
+            raise ValueError("invalid or missing item_classes")
+        if not _valid_extra_constants(game.get("extra_constants"), required=current):
+            raise ValueError("invalid or missing extra_constants")
         if not _valid_item_granted_skills(game.get("item_granted_skills"), required=current):
             raise ValueError("invalid or missing item_granted_skills")
         if not _valid_jewel_limits(game.get("jewel_limits"), required=current):

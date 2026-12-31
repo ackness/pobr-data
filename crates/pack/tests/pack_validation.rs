@@ -803,8 +803,12 @@ fn projects_support_families_unlock_constraints_base_metadata_item_skills_and_je
         {"_row":1,"values":{"Id":"AmmoSpeed"}}
     ]}"#;
     let support_gems = r#"{"rows":[
-        {"_row":0,"values":{"SkillGem":0,"Family":[0]}},
-        {"_row":1,"values":{"SkillGem":1,"Family":[1,0]}}
+        {"_row":0,"values":{"SkillGem":0,"Family":[0],"IsLineage":false}},
+        {"_row":1,"values":{"SkillGem":1,"Family":[1,0],"IsLineage":true}}
+    ]}"#;
+    let attr_reqs = r#"{"rows":[
+        {"_row":0,"values":{"BaseItemType":0,"ReqStr":0,"ReqDex":0,"ReqInt":45}},
+        {"_row":1,"values":{"BaseItemType":1,"ReqStr":10,"ReqDex":30,"ReqInt":0}}
     ]}"#;
     let inherent = r#"{"rows":[
         {"_row":0,"values":{"BaseItemType":2,"SkillsGranted":[2],"NoReservation":false}}
@@ -819,17 +823,21 @@ fn projects_support_families_unlock_constraints_base_metadata_item_skills_and_je
     ]}"#;
     let ascendancy = r#"{"rows":[{"_row":0,"values":{"Id":"Druid1","Name":"Oracle"}}]}"#;
     let passive_skills = r#"{"rows":[
-        {"_row":0,"values":{"Id":"oracle_unlock","Name":"The Unseen Path","Ascendancy":0}},
-        {"_row":1,"values":{"Id":"oracle_hidden","Name":"Hidden Forms","IsNotable":true}}
+        {"_row":0,"values":{"Id":"oracle_unlock","Name":"The Unseen Path","Ascendancy":0,"QuestFlag":7}},
+        {"_row":1,"values":{"Id":"oracle_hidden","Name":"Hidden Forms","IsNotable":true,"IsAttribute":true}}
+    ]}"#;
+    let mods = r#"{"rows":[
+        {"_row":0,"values":{"Id":"IncreasedLife1","Domain":1,"GenerationType":1,"Level":1,"Families":[42,12,42],"Stat1":0,"Stat1Min":10,"Stat1Max":20,"ImplicitTags":[]}}
     ]}"#;
     let graph = r#"{"class_overrides":[],"definitions":[],"default_graph_instances":[
         {"graph_id":5571,"definition":{"row":0}},
         {"graph_id":479,"definition":{"row":1}}
     ]}"#;
     let tree = json!({
+        "classes": [{"name": "Druid", "base_str": 11, "base_dex": 7, "base_int": 11, "ascendancies": [{"id": "Druid1", "name": "Oracle"}]}],
         "nodes": {
-            "5571": {"id": "oracle_unlock", "name": "The Unseen Path", "ascendancyId": "Druid1", "x": 10, "y": 10},
-            "479": {"id": "oracle_hidden", "name": "Hidden Forms", "isNotable": true, "x": 20, "y": 20, "unlockConstraint": {"ascendancy": "Druid1", "nodes": [5571, 5571]}}
+            "5571": {"id": "oracle_unlock", "name": "The Unseen Path", "ascendancyId": "Druid1", "classStartIndex": [0], "x": 10, "y": 10, "isFree": true, "grantedPassivePoints": 1},
+            "479": {"id": "oracle_hidden", "name": "Hidden Forms", "isNotable": true, "isBlighted": true, "multipleChoiceParent": 5571, "weaponPassivePointsGranted": 6, "x": 20, "y": 20, "unlockConstraint": {"ascendancy": "Druid1", "nodes": [5571, 5571]}}
         },
         "skillOverrides": {}
     });
@@ -838,9 +846,11 @@ fn projects_support_families_unlock_constraints_base_metadata_item_skills_and_je
         ("GameConstants", &constants),
         ("Stats", stats),
         ("Tags", tags),
+        ("Mods", mods),
         ("ItemClasses", item_classes),
         ("WieldableClasses", wieldable),
         ("SoulCoreStatCategories", soul_categories),
+        ("AttributeRequirements", attr_reqs),
         ("BaseItemTypes", bases),
         ("ActiveSkillType", active_skill_types),
         ("ActiveSkills", active_skills),
@@ -889,40 +899,75 @@ fn projects_support_families_unlock_constraints_base_metadata_item_skills_and_je
         vec!["AmmoSpeed", "FreshClip"]
     );
 
-    // Issue #9: Unlock constraints on both PassiveNodeRecord and UiPassiveNode.
+    assert!(
+        !pack
+            .primary_skill_set("SupportFreshClipPlayer")
+            .unwrap()
+            .is_lineage
+    );
+    assert!(
+        pack.primary_skill_set("SupportFreshClipPlayerTwo")
+            .unwrap()
+            .is_lineage
+    );
+    assert!(
+        catalog
+            .skills
+            .iter()
+            .find(|s| s.id == "SupportFreshClipPlayerTwo")
+            .unwrap()
+            .is_lineage
+    );
+
+    // Issue #9: Unlock constraints and adjacent tree metadata on both PassiveNodeRecord and UiPassiveNode.
     let expected_uc = pobr_data_model::UnlockConstraint {
         ascendancy: Some("Druid1".into()),
         nodes: vec![5571],
     };
+    let p479 = pack.passive(479).unwrap();
+    assert_eq!(p479.unlock_constraint.as_ref(), Some(&expected_uc));
+    assert!(p479.is_blighted && !p479.is_free && p479.is_attribute && !p479.is_quest_reward);
+    assert_eq!(p479.multiple_choice_parent, Some(5571));
+    assert_eq!(p479.weapon_passive_points, 6);
+    let p5571 = pack.passive(5571).unwrap();
+    assert!(p5571.unlock_constraint.is_none() && p5571.is_free && p5571.is_quest_reward);
+    assert_eq!(p5571.granted_passive_points, 1);
+    assert_eq!(pack.classes["Druid"].base_str, 11);
+    assert_eq!(pack.classes["Druid"].start_node, Some(5571));
+    assert_eq!(pack.classes["Druid"].ascendancies, vec!["Druid1"]);
     assert_eq!(
-        pack.passive(479).unwrap().unlock_constraint.as_ref(),
-        Some(&expected_uc)
+        pack.native_mod("IncreasedLife1").unwrap().families,
+        vec![12, 42]
     );
-    assert!(pack.passive(5571).unwrap().unlock_constraint.is_none());
+    assert!(!pack.extra_constants.is_empty());
     assert_eq!(
-        catalog
-            .passives
-            .iter()
-            .find(|p| p.id == 479)
+        pack.primary_skill_set("SnipersMarkPlayer")
             .unwrap()
-            .unlock_constraint
-            .as_ref(),
-        Some(&expected_uc)
+            .crafting_types,
+        vec![1]
     );
+    let ui_p479 = catalog.passives.iter().find(|p| p.id == 479).unwrap();
+    assert_eq!(ui_p479.unlock_constraint.as_ref(), Some(&expected_uc));
+    assert!(ui_p479.is_blighted && ui_p479.multiple_choice_parent == Some(5571));
+    assert_eq!(ui_p479.weapon_passive_points, 6);
 
-    // Issue #10: Base-item hidden flag & uncorrupted max_sockets cap (mirrored onto UiBaseItem).
+    // Issue #10: Base-item hidden flag, req_str/dex/int, tags, item_classes & uncorrupted max_sockets cap.
+    assert_eq!(pack.item_classes[&0].id, "Body Armour");
+    assert_eq!(pack.item_classes[&0].max_sockets, 2);
+    assert!(pack.item_classes[&1].two_handed && pack.item_classes[&1].max_sockets == 2);
+    assert!(!pack.item_classes[&2].two_handed && pack.item_classes[&2].max_sockets == 1);
     let body = pack
         .base_item("Metadata/Items/Armours/BodyArmours/FourBody1")
         .unwrap();
-    assert!(!body.hidden && body.max_sockets == 2);
+    assert!(!body.hidden && body.max_sockets == 2 && body.req_int == 45);
     let bow = pack
         .base_item("Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1")
         .unwrap();
-    assert!(!bow.hidden && bow.max_sockets == 2);
+    assert!(!bow.hidden && bow.max_sockets == 2 && bow.req_str == 10 && bow.req_dex == 30);
     let wand = pack
         .base_item("Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1")
         .unwrap();
-    assert!(!wand.hidden && wand.max_sockets == 1);
+    assert!(!wand.hidden && wand.max_sockets == 1 && !wand.no_reservation_grants);
     assert_eq!(wand.granted_skills, vec!["WeaponGrantedChaosboltPlayer"]);
     let ring_unique = pack
         .base_item("Metadata/Items/Rings/FourRingUnique1")
@@ -931,7 +976,11 @@ fn projects_support_families_unlock_constraints_base_metadata_item_skills_and_je
     let runemastered = pack
         .base_item("Metadata/Items/Armours/BodyArmours/FourBodyVerisium1")
         .unwrap();
-    assert!(runemastered.hidden && runemastered.max_sockets == 2);
+    assert!(
+        runemastered.hidden
+            && runemastered.max_sockets == 2
+            && runemastered.tags == vec!["runeforged"]
+    );
     let timeless = pack
         .base_item("Metadata/Items/Jewels/JewelTimeless")
         .unwrap();

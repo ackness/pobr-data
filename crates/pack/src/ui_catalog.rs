@@ -59,6 +59,16 @@ pub struct UiPassiveNode {
     pub asc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unlock_constraint: Option<UnlockConstraint>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub is_blighted: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub is_free: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multiple_choice_parent: Option<u32>,
+    #[serde(skip_serializing_if = "pobr_data_model::pack_domains::is_zero")]
+    pub granted_passive_points: i16,
+    #[serde(skip_serializing_if = "pobr_data_model::pack_domains::is_zero")]
+    pub weapon_passive_points: i16,
     pub x: f64,
     pub y: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -121,6 +131,8 @@ pub struct UiSkillEntry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gem_families: Vec<String>,
     #[serde(skip_serializing_if = "is_false")]
+    pub is_lineage: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub uncraftable_gem: bool,
 }
 
@@ -130,12 +142,22 @@ pub struct UiBaseItem {
     pub name: String,
     pub slot_group: &'static str,
     pub drop_level: u16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "pobr_data_model::pack_domains::is_zero")]
+    pub req_str: u16,
+    #[serde(skip_serializing_if = "pobr_data_model::pack_domains::is_zero")]
+    pub req_dex: u16,
+    #[serde(skip_serializing_if = "pobr_data_model::pack_domains::is_zero")]
+    pub req_int: u16,
     #[serde(skip_serializing_if = "is_false")]
     pub hidden: bool,
     #[serde(skip_serializing_if = "pobr_data_model::pack_domains::is_zero")]
     pub max_sockets: u8,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub granted_skills: Vec<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_reservation_grants: bool,
     /// `[damage_min, damage_max, crit_bp, speed_ms]`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weapon: Option<[i32; 4]>,
@@ -371,13 +393,19 @@ pub(super) fn compile(
             "normal"
         };
         let recipe = resolve_recipe(gid, &node.recipe, &recipe_emotions)?;
+        let packed = pack.passive(gid);
         passives.push(UiPassiveNode {
             id: gid,
             kind,
             is_attr: ps.is_some_and(|p| p.is_attribute),
             effect,
             asc: node.ascendancy_id.clone(),
-            unlock_constraint: pack.passive(gid).and_then(|p| p.unlock_constraint.clone()),
+            unlock_constraint: packed.and_then(|p| p.unlock_constraint.clone()),
+            is_blighted: packed.is_some_and(|p| p.is_blighted),
+            is_free: packed.is_some_and(|p| p.is_free),
+            multiple_choice_parent: packed.and_then(|p| p.multiple_choice_parent),
+            granted_passive_points: packed.map_or(0, |p| p.granted_passive_points),
+            weapon_passive_points: packed.map_or(0, |p| p.weapon_passive_points),
             x: (x * 10.0).round() / 10.0,
             y: (y * 10.0).round() / 10.0,
             out,
@@ -545,6 +573,7 @@ pub(super) fn compile(
             allowed: ss.allowed_skill_types.clone(),
             excluded: ss.excluded_skill_types.clone(),
             gem_families: ss.gem_families.clone(),
+            is_lineage: ss.is_lineage,
             uncraftable_gem: ss.uncraftable_gem,
         });
     }
@@ -567,9 +596,14 @@ pub(super) fn compile(
                 name: b.name.clone(),
                 slot_group,
                 drop_level: b.drop_level,
+                tags: b.tags.clone(),
+                req_str: b.req_str,
+                req_dex: b.req_dex,
+                req_int: b.req_int,
                 hidden: b.hidden,
                 max_sockets: b.max_sockets,
                 granted_skills: b.granted_skills.clone(),
+                no_reservation_grants: b.no_reservation_grants,
                 weapon: b
                     .weapon
                     .map(|w| [w.damage_min, w.damage_max, w.crit_chance, w.speed_ms]),

@@ -288,6 +288,8 @@ class Inputs(unittest.TestCase):
             game_passives=None,
             base_items=None,
             catalog_bases=None,
+            item_classes=None,
+            extra_constants=None,
             item_granted_skills=None,
             jewel_limits=None,
             display_entries=None,
@@ -339,6 +341,16 @@ class Inputs(unittest.TestCase):
                 "passives": default_game_passives if game_passives is None else game_passives,
                 "base_items": default_bases if base_items is None else base_items,
             }
+            if item_classes is None:
+                game_doc["item_classes"] = {
+                    "24": {"id": "Body Armour", "name": "Body Armours", "max_sockets": 2}
+                }
+            elif item_classes is not False:
+                game_doc["item_classes"] = item_classes
+            if extra_constants is None:
+                game_doc["extra_constants"] = {"ImpalePercentage": 0.3}
+            elif extra_constants is not False:
+                game_doc["extra_constants"] = extra_constants
             if item_granted_skills is None:
                 game_doc["item_granted_skills"] = {
                     "WeaponGrantedChaosboltPlayer": {
@@ -509,6 +521,8 @@ class Inputs(unittest.TestCase):
                     game_passives=[{"graph_id": 10}],
                     base_items=[{"id": "LegacyBase"}],
                     catalog_bases=[{"id": "LegacyBase"}],
+                    item_classes=False,
+                    extra_constants=False,
                     item_granted_skills=False,
                     jewel_limits=False,
                     trade_catalog=None,
@@ -530,6 +544,10 @@ class Inputs(unittest.TestCase):
             verify(archive(LOCALES, LOCALES, LOCALES, game_passives=[{"graph_id": 10}]), current=True)
         with self.assertRaisesRegex(ValueError, "base item metadata"):
             verify(archive(LOCALES, LOCALES, LOCALES, base_items=[{"id": "A"}]), current=True)
+        with self.assertRaisesRegex(ValueError, "item_classes"):
+            verify(archive(LOCALES, LOCALES, LOCALES, item_classes=False), current=True)
+        with self.assertRaisesRegex(ValueError, "extra_constants"):
+            verify(archive(LOCALES, LOCALES, LOCALES, extra_constants=False), current=True)
         with self.assertRaisesRegex(ValueError, "item_granted_skills"):
             verify(archive(LOCALES, LOCALES, LOCALES, item_granted_skills=False), current=True)
         with self.assertRaisesRegex(ValueError, "jewel_limits"):
