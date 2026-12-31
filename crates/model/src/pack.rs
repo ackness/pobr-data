@@ -46,6 +46,10 @@ pub struct ModRecord {
     pub generation_type: u16,
     pub level: u16,
     pub stats: Vec<ModStatRange>,
+    /// Native `Mods.ImplicitTags` bitmask projected through `AffinityTypes`.
+    /// `None` only on older schema-18 packs that predate per-mod affinity tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affinity_tags: Option<u32>,
 }
 
 impl ModRecord {
@@ -113,6 +117,9 @@ pub struct SkillStatSetRecord {
     /// Permille stat values per 1% gem quality applicable to this stat set.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quality_stats: Vec<(String, i32)>,
+    /// Alternate permille stat values per 1% gem quality enabled by Advanced Thaumaturgy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_quality_stats: Vec<(String, i32)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allowed_skill_types: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -261,10 +268,35 @@ impl SkillStatSetRecord {
     }
 
     pub fn quality(&self, q: i64) -> impl Iterator<Item = (&str, f64)> {
-        self.quality_stats.iter().filter_map(move |(k, pm)| {
-            let value = q * i64::from(*pm) / 1000;
-            (value != 0).then_some((k.as_str(), value as f64))
-        })
+        self.quality_with_alternate(q, false)
+    }
+
+    pub fn quality_with_alternate(
+        &self,
+        q: i64,
+        alternate: bool,
+    ) -> impl Iterator<Item = (&str, f64)> {
+        let alt = if alternate {
+            self.alternate_quality_stats.as_slice()
+        } else {
+            &[]
+        };
+        self.quality_stats
+            .iter()
+            .chain(alt)
+            .filter_map(move |(k, pm)| {
+                let value = q * i64::from(*pm) / 1000;
+                (value != 0).then_some((k.as_str(), value as f64))
+            })
+    }
+
+    pub fn has_quality_stat(&self, id: &str, alternate: bool) -> bool {
+        self.quality_stats.iter().any(|(key, _)| key == id)
+            || (alternate
+                && self
+                    .alternate_quality_stats
+                    .iter()
+                    .any(|(key, _)| key == id))
     }
 
     pub fn life_reservation_per_spirit(&self) -> f64 {
@@ -451,6 +483,16 @@ impl GamePack {
             .binary_search_by(|m| m.id.as_str().cmp(id))
             .ok()
             .map(|i| &self.mods[i])
+    }
+
+    pub fn has_mod_affinity_tags(&self) -> bool {
+        self.mods.iter().any(|m| m.affinity_tags.is_some())
+    }
+
+    pub fn has_alternate_quality_stats(&self) -> bool {
+        self.skill_sets
+            .iter()
+            .any(|s| !s.alternate_quality_stats.is_empty())
     }
 
     pub fn find_skill_level(

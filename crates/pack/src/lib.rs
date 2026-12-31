@@ -225,7 +225,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
             && v.buff_template.is_none()
             && v.buff_template2.is_empty()
             && v.granted_effects_per_level.is_empty();
-        let is_item_affix = v.domain == 1 && matches!(v.generation_type, 1 | 2);
+        let is_item_affix = v.domain == 1 && matches!(v.generation_type, 1 | 2 | 5);
         let is_base_implicit = base_inputs.implicits.contains(&row.row);
         let rolls = [
             (v.stat1, v.stat1_min, v.stat1_max),
@@ -237,12 +237,12 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
             (v.stat7, v.stat7_min, v.stat7_max),
             (v.stat8, v.stat8_min, v.stat8_max),
         ];
+        let mask = v
+            .implicit_tags
+            .iter()
+            .filter_map(|t| tag_masks.get(t))
+            .fold(0, |a, b| a | b);
         if v.domain == 1 || is_base_implicit {
-            let mask = v
-                .implicit_tags
-                .iter()
-                .filter_map(|t| tag_masks.get(t))
-                .fold(0, |a, b| a | b);
             for (stat, ..) in &rolls {
                 if let Some((id, _)) = stat.and_then(|key| stat_by_row.get(&key)) {
                     let groups = affinities.modifiers.entry(id.clone()).or_default();
@@ -290,6 +290,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
             generation_type: v.generation_type,
             level: v.level,
             stats: mod_stats,
+            affinity_tags: Some(mask),
         };
         if !player_mod || record.is_stolen_modifier() {
             mods.push(record);
@@ -308,34 +309,94 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
     type QualityEntry = (Vec<i32>, Vec<(String, i32)>);
     let quality_table = facts.table::<QualityStatsRow>("GrantedEffectQualityStats")?;
     let mut quality_by_ge: BTreeMap<usize, Vec<QualityEntry>> = BTreeMap::new();
-    for r in quality_table.rows {
-        let v = r.values;
-        let Some(ge_row) = v.granted_effect else {
-            continue;
-        };
-        (v.stats.len() == v.stats_values_permille.len()).ok_or_else(|| {
+    let effects_by_row: BTreeMap<_, _> = ge_table.rows.iter().map(|r| (r.row, &r.values)).collect();
+    let mut alt_quality_by_ge: BTreeMap<usize, Vec<QualityEntry>> = BTreeMap::new();
+    let resolve_quality_pairs = |row_idx: usize,
+                                 stats_field: &str,
+                                 values_field: &str,
+                                 stat_rows: Vec<usize>,
+                                 values: Vec<i32>|
+     -> Result<Vec<(String, i32)>, String> {
+        (stat_rows.len() == values.len()).ok_or_else(|| {
             format!(
-                "GrantedEffectQualityStats.json row {} has mismatched Stats ({}) vs StatsValuesPermille ({})",
-                r.row,
-                v.stats.len(),
-                v.stats_values_permille.len()
+                "GrantedEffectQualityStats.json row {row_idx} has mismatched {stats_field} ({}) vs {values_field} ({})",
+                stat_rows.len(),
+                values.len()
             )
         })?;
-        let mut pairs = Vec::with_capacity(v.stats.len());
-        for (stat_fk, permille) in v.stats.into_iter().zip(v.stats_values_permille) {
+        let mut pairs = Vec::with_capacity(stat_rows.len());
+        for (stat_fk, permille) in stat_rows.into_iter().zip(values) {
             let (sid, _) = stat_by_row.get(&stat_fk).ok_or_else(|| {
                 format!(
-                    "GrantedEffectQualityStats.json row {} references unknown Stat row {stat_fk}",
-                    r.row
+                    "GrantedEffectQualityStats.json row {row_idx} references unknown {stats_field} row {stat_fk}"
                 )
             })?;
             pairs.push((sid.clone(), permille));
         }
+        Ok(pairs)
+    };
+    for r in quality_table.rows {
+        let v = r.values;
+        let Some(ge_row) = v.granted_effect else {
+            if !v.alternate_stats.is_empty()
+                || !v.alternate_stats_values_permille.is_empty()
+                || !v.alternate_apply_to_stat_sets.is_empty()
+            {
+                return Err(format!(
+                    "GrantedEffectQualityStats row {} has alternate quality without a granted effect",
+                    r.row
+                ));
+            }
+            continue;
+        };
+        let pairs = resolve_quality_pairs(
+            r.row,
+            "Stats",
+            "StatsValuesPermille",
+            v.stats,
+            v.stats_values_permille,
+        )?;
         if !pairs.is_empty() {
             quality_by_ge
                 .entry(ge_row)
                 .or_default()
                 .push((v.apply_to_stat_sets, pairs));
+        }
+        let alt_pairs = resolve_quality_pairs(
+            r.row,
+            "AlternateStats",
+            "AlternateStatsValuesPermille",
+            v.alternate_stats,
+            v.alternate_stats_values_permille,
+        )?;
+        if alt_pairs.is_empty() && !v.alternate_apply_to_stat_sets.is_empty() {
+            return Err(format!(
+                "GrantedEffectQualityStats.json row {} has AlternateApplyToStatSets without AlternateStats",
+                r.row
+            ));
+        }
+        if !alt_pairs.is_empty() {
+            let effect = effects_by_row.get(&ge_row).ok_or_else(|| {
+                format!(
+                    "GrantedEffectQualityStats row {} has unknown GrantedEffect {ge_row}",
+                    r.row
+                )
+            })?;
+            let valid = |idx: &i32| {
+                effect
+                    .sets()
+                    .any(|(i, set)| set.is_some() && i32::from(i) == *idx)
+            };
+            if !v.alternate_apply_to_stat_sets.iter().all(valid) {
+                return Err(format!(
+                    "GrantedEffectQualityStats row {} has invalid AlternateApplyToStatSets",
+                    r.row
+                ));
+            }
+            alt_quality_by_ge
+                .entry(ge_row)
+                .or_default()
+                .push((v.alternate_apply_to_stat_sets, alt_pairs));
         }
     }
 
@@ -414,14 +475,19 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
                 } else {
                     (Vec::new(), Vec::new())
                 };
-            let mut quality_stats = Vec::new();
-            if let Some(qlist) = quality_by_ge.get(&row.row) {
-                for (apply_sets, pairs) in qlist {
-                    if apply_sets.is_empty() || apply_sets.contains(&i32::from(set_index)) {
-                        quality_stats.extend(pairs.iter().cloned());
+            let collect_quality = |map: &BTreeMap<usize, Vec<QualityEntry>>| {
+                let mut out = Vec::new();
+                if let Some(qlist) = map.get(&row.row) {
+                    for (apply_sets, pairs) in qlist {
+                        if apply_sets.is_empty() || apply_sets.contains(&i32::from(set_index)) {
+                            out.extend(pairs.iter().cloned());
+                        }
                     }
                 }
-            }
+                out
+            };
+            let quality_stats = collect_quality(&quality_by_ge);
+            let alternate_quality_stats = collect_quality(&alt_quality_by_ge);
             if skill_types.iter().any(|id| id == "CreatesPackCompanion")
                 && let Some(kind) = ge.minion_type.and_then(|id| minion_types.get(&id))
             {
@@ -448,6 +514,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
                 skill_types,
                 minion_skill_types,
                 quality_stats,
+                alternate_quality_stats,
                 allowed_skill_types: support_types(&ge.allowed_active_skill_types)?,
                 excluded_skill_types: support_types(&ge.excluded_active_skill_types)?,
                 added_skill_types: support_types(&ge.added_active_skill_types)?,
@@ -747,6 +814,9 @@ struct QualityStatsRow {
     stats: Vec<usize>,
     stats_values_permille: Vec<i32>,
     apply_to_stat_sets: Vec<i32>,
+    alternate_stats: Vec<usize>,
+    alternate_stats_values_permille: Vec<i32>,
+    alternate_apply_to_stat_sets: Vec<i32>,
 }
 
 #[derive(Default, Deserialize)]
