@@ -285,6 +285,13 @@ class Inputs(unittest.TestCase):
             mods=None,
             skill_sets=None,
             passives=None,
+            game_passives=None,
+            base_items=None,
+            catalog_bases=None,
+            item_classes=None,
+            extra_constants=None,
+            item_granted_skills=None,
+            jewel_limits=None,
             display_entries=None,
             trade_catalog=trade_doc,
         ):
@@ -298,7 +305,18 @@ class Inputs(unittest.TestCase):
                     "x": 0.0,
                     "y": 0.0,
                     "recipe": ["Liquid Envy", "Diluted Liquid Ire", "Potent Liquid Contempt"],
+                    "unlock_constraint": {"ascendancy": "Druid1", "nodes": [5571]},
                 }
+            ]
+            default_game_passives = [
+                {
+                    "graph_id": 10,
+                    "unlock_constraint": {"ascendancy": "Druid1", "nodes": [5571]},
+                }
+            ]
+            default_bases = [
+                {"id": "Metadata/Items/Armours/BodyArmours/FourBody1", "max_sockets": 2},
+                {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
             ]
             default_entries = {
                 "Liquid Envy": "液化嫉妒",
@@ -314,12 +332,40 @@ class Inputs(unittest.TestCase):
                         {
                             "effect_id": "SparkPlayer",
                             "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                            "gem_families": ["FreshClip"],
                         }
                     ]
                     if skill_sets is None
                     else skill_sets
                 ),
+                "passives": default_game_passives if game_passives is None else game_passives,
+                "base_items": default_bases if base_items is None else base_items,
             }
+            if item_classes is None:
+                game_doc["item_classes"] = {
+                    "24": {"id": "Body Armour", "name": "Body Armours", "max_sockets": 2}
+                }
+            elif item_classes is not False:
+                game_doc["item_classes"] = item_classes
+            if extra_constants is None:
+                game_doc["extra_constants"] = {"ImpalePercentage": 0.3}
+            elif extra_constants is not False:
+                game_doc["extra_constants"] = extra_constants
+            if item_granted_skills is None:
+                game_doc["item_granted_skills"] = {
+                    "WeaponGrantedChaosboltPlayer": {
+                        "base_items": ["Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1"]
+                    }
+                }
+            elif item_granted_skills is not False:
+                game_doc["item_granted_skills"] = item_granted_skills
+            if jewel_limits is None:
+                game_doc["jewel_limits"] = {
+                    "Grand Spectrum": {"limit": 3},
+                    "local_is_alternate_tree_jewel": {"limit": 1, "group": "Historic"},
+                }
+            elif jewel_limits is not False:
+                game_doc["jewel_limits"] = jewel_limits
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("art/manifest.json", json.dumps(art))
                 z.writestr("art/" + sheet, b"a")
@@ -330,6 +376,7 @@ class Inputs(unittest.TestCase):
                         {
                             "meta": dict(meta, schema_version=1),
                             "passives": default_passives if passives is None else passives,
+                            "bases": default_bases if catalog_bases is None else catalog_bases,
                         }
                     ),
                 )
@@ -461,7 +508,7 @@ class Inputs(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "specific"):
                 verify(archive(LOCALES, LOCALES, LOCALES, specific_override=bad_specific), current=True)
-        # Older archives without mod affinity_tags, alternate_quality_stats, passive recipes or trade-catalog.json still pass plain verify.
+        # Older archives without newer optional metadata still pass plain verify.
         self.assertEqual(
             verify(
                 archive(
@@ -471,11 +518,43 @@ class Inputs(unittest.TestCase):
                     mods=[{"id": "Legacy"}],
                     skill_sets=[{}],
                     passives=[{"id": 10}],
+                    game_passives=[{"graph_id": 10}],
+                    base_items=[{"id": "LegacyBase"}],
+                    catalog_bases=[{"id": "LegacyBase"}],
+                    item_classes=False,
+                    extra_constants=False,
+                    item_granted_skills=False,
+                    jewel_limits=False,
                     trade_catalog=None,
                 )
             ),
             meta,
         )
+        with self.assertRaisesRegex(ValueError, "gem_families"):
+            verify(
+                archive(
+                    LOCALES,
+                    LOCALES,
+                    LOCALES,
+                    skill_sets=[{"effect_id": "SparkPlayer", "alternate_quality_stats": [["s", 100]]}],
+                ),
+                current=True,
+            )
+        with self.assertRaisesRegex(ValueError, "unlock_constraint"):
+            verify(archive(LOCALES, LOCALES, LOCALES, game_passives=[{"graph_id": 10}]), current=True)
+        with self.assertRaisesRegex(ValueError, "base item metadata"):
+            verify(archive(LOCALES, LOCALES, LOCALES, base_items=[{"id": "A"}]), current=True)
+        with self.assertRaisesRegex(ValueError, "item_classes"):
+            verify(archive(LOCALES, LOCALES, LOCALES, item_classes=False), current=True)
+        with self.assertRaisesRegex(ValueError, "extra_constants"):
+            verify(archive(LOCALES, LOCALES, LOCALES, extra_constants=False), current=True)
+        with self.assertRaisesRegex(ValueError, "item_granted_skills"):
+            verify(archive(LOCALES, LOCALES, LOCALES, item_granted_skills=False), current=True)
+        with self.assertRaisesRegex(ValueError, "jewel_limits"):
+            verify(
+                archive(LOCALES, LOCALES, LOCALES, jewel_limits={"Grand Spectrum": {"limit": 3}}),
+                current=True,
+            )
         with self.assertRaisesRegex(ValueError, "passive recipes"):
             verify(archive(LOCALES, LOCALES, LOCALES, passives=[{"id": 10}]), current=True)
         for bad_passives in (

@@ -58,6 +58,15 @@ game_constants! {
     base_bleeding_duration = 8.,
 }
 
+/// Prerequisite constraint on an official passive tree node (e.g. Oracle-gated nodes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlockConstraint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ascendancy: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<u32>,
+}
+
 /// Passive skill tree node compiled from `facts/passives.json` + `PassiveSkills.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassiveNodeRecord {
@@ -67,8 +76,31 @@ pub struct PassiveNodeRecord {
     pub is_keystone: bool,
     pub is_notable: bool,
     pub is_jewel_socket: bool,
+    /// True for generic Str/Dex/Int travel attribute passives (`PassiveSkills.IsAttribute`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_attribute: bool,
+    /// True for passives gated by a campaign quest flag (`PassiveSkills.QuestFlag`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_quest_reward: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ascendancy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock_constraint: Option<UnlockConstraint>,
+    /// True for anoint-only (`DeliriumAnoint_*`) or Voices Sinister socket passives (`isBlighted`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_blighted: bool,
+    /// True for free passive nodes (e.g. quest rewards, Smith's Masterwork) costing 0 passive points.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_free: bool,
+    /// Parent choice node graph ID for mutually-exclusive ascendancy options (`multipleChoiceParent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiple_choice_parent: Option<u32>,
+    /// Net passive skill point delta granted by this node (`grantedPassivePoints` / `passivePointsGranted`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub granted_passive_points: i16,
+    /// Weapon-set passive skill points granted by this node (`weaponPassivePointsGranted`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub weapon_passive_points: i16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -103,6 +135,31 @@ pub struct ArmourProps {
     pub movement_speed_bp: i32,
 }
 
+/// Playable character class starting attributes, start node, and ascendancies from `tree.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassRecord {
+    pub base_str: i32,
+    pub base_dex: i32,
+    pub base_int: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_node: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ascendancies: Vec<String>,
+}
+
+/// Official item class metadata compiled from `ItemClasses`, `WieldableClasses`, and `SoulCoreStatCategories`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemClassRecord {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub two_handed: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_sockets: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<u16>,
+}
+
 /// Base item entry compiled from `BaseItemTypes.json` joined with weapon/armour tables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaseItemRecord {
@@ -112,6 +169,8 @@ pub struct BaseItemRecord {
     pub drop_level: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub implicit_mods: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weapon: Option<WeaponProps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +179,22 @@ pub struct BaseItemRecord {
     pub flask: Option<FlaskProps>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub req_str: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub req_dex: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub req_int: u16,
+    /// True for unobtainable, unique-only, or runeforged bases kept only for item resolution.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Official uncorrupted rune/soul-core socket cap (`0` for non-socketable item classes).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_sockets: u8,
+    /// Inherent skills granted by this base item (`ItemInherentSkills` -> `GrantedEffects.Id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_skills: Vec<String>,
+    /// True when `ItemInherentSkills.NoReservation` waives reservation for this base's granted skills.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_reservation_grants: bool,
 }
 
 /// Flask and charm properties from Flasks and ComponentCharges.

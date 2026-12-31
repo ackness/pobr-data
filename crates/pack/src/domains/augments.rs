@@ -10,6 +10,8 @@ use crate::{StatRow, TableDoc};
 #[serde(rename_all = "PascalCase")]
 struct Core {
     base_item_type: usize,
+    #[serde(default)]
+    required_level: u16,
     #[serde(rename = "Type")]
     kind: usize,
 }
@@ -52,6 +54,7 @@ struct Grant {
 pub(crate) struct BaseInputs {
     pub implicits: BTreeSet<usize>,
     pub augments: BTreeMap<String, Vec<SocketGrant>>,
+    pub socketable_classes: BTreeSet<u16>,
 }
 
 pub(crate) fn base_inputs(
@@ -91,7 +94,7 @@ pub(crate) fn base_inputs(
         if name.is_empty()
             || !seen_names.insert(name)
             || socketables
-                .insert(row.row, (name, &ty.kind, effect))
+                .insert(row.row, (name, &ty.kind, effect, row.values.required_level))
                 .is_some()
         {
             return Err(format!("ambiguous socketable in SoulCores row {}", row.row));
@@ -110,6 +113,9 @@ pub(crate) fn base_inputs(
         if targets.is_empty() && c.id != "All" {
             return Err(format!("unknown socketable target for {}", c.id));
         }
+        if c.id != "All" {
+            out.socketable_classes.extend(targets.iter().copied());
+        }
         classes.insert(
             row.row,
             (c.id.to_ascii_lowercase().replace(' ', "_"), targets),
@@ -123,7 +129,8 @@ pub(crate) fn base_inputs(
                 row.row
             )
         };
-        let (name, kind, effect) = socketables.get(&g.soul_core).ok_or_else(invalid)?;
+        let (name, kind, effect, required_level) =
+            socketables.get(&g.soul_core).ok_or_else(invalid)?;
         let (category, classes) = classes.get(&g.stat_category).ok_or_else(invalid)?;
         let join = |ids: Vec<usize>, values: Vec<i32>| {
             (ids.len() == values.len()).ok_or_else(invalid)?;
@@ -142,6 +149,7 @@ pub(crate) fn base_inputs(
                 kind: (*kind).clone(),
                 category: category.clone(),
                 classes: classes.clone(),
+                required_level: *required_level,
                 effect_stat: effect.cloned(),
                 stats: join(g.stats, g.stats_values)?,
                 bonded: join(g.bonded_stats, g.bonded_stats_values)?,

@@ -200,6 +200,145 @@ def _valid_passive_recipes(passives, *, required):
     return not required or populated > 0
 
 
+def _valid_support_families(skill_sets, *, required):
+    if not isinstance(skill_sets, list):
+        return False
+    populated = 0
+    for skill_set in skill_sets:
+        if not isinstance(skill_set, dict):
+            return False
+        if "gem_families" not in skill_set:
+            continue
+        fams = skill_set["gem_families"]
+        if not isinstance(fams, list) or not all(isinstance(f, str) and bool(f.strip()) for f in fams):
+            return False
+        if fams:
+            populated += 1
+    return not required or populated > 0
+
+
+def _valid_unlock_constraints(passives, *, required):
+    if not isinstance(passives, list):
+        return False
+    populated = 0
+    for passive in passives:
+        if not isinstance(passive, dict):
+            return False
+        if "unlock_constraint" not in passive:
+            continue
+        uc = passive["unlock_constraint"]
+        if not isinstance(uc, dict):
+            return False
+        asc = uc.get("ascendancy")
+        nodes = uc.get("nodes", [])
+        if asc is not None and (not isinstance(asc, str) or not asc.strip()):
+            return False
+        if not isinstance(nodes, list) or not all(
+            isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in nodes
+        ):
+            return False
+        if asc is None and not nodes:
+            return False
+        populated += 1
+    return not required or populated > 0
+
+
+def _valid_base_metadata(bases, *, required):
+    if not isinstance(bases, list):
+        return False
+    saw_hidden = False
+    saw_sockets = False
+    for base in bases:
+        if not isinstance(base, dict):
+            return False
+        if "hidden" in base:
+            if not isinstance(base["hidden"], bool):
+                return False
+            saw_hidden |= base["hidden"]
+        if "max_sockets" in base:
+            cap = base["max_sockets"]
+            if not isinstance(cap, int) or isinstance(cap, bool) or not 0 <= cap <= 2:
+                return False
+            saw_sockets |= cap > 0
+        if "granted_skills" in base:
+            grants = base["granted_skills"]
+            if not isinstance(grants, list) or not all(isinstance(g, str) and bool(g) for g in grants):
+                return False
+    return not required or (saw_hidden and saw_sockets)
+
+
+def _valid_item_granted_skills(mapping, *, required):
+    if mapping is None:
+        return not required
+    if not isinstance(mapping, dict):
+        return False
+    for eff_id, entry in mapping.items():
+        if not isinstance(eff_id, str) or not eff_id or not isinstance(entry, dict):
+            return False
+        bases = entry.get("base_items")
+        if not isinstance(bases, list) or not bases or not all(isinstance(b, str) and bool(b) for b in bases):
+            return False
+        if "no_reservation" in entry and not isinstance(entry["no_reservation"], bool):
+            return False
+    return not required or bool(mapping)
+
+
+def _valid_item_classes(mapping, *, required):
+    if mapping is None:
+        return not required
+    if not isinstance(mapping, dict):
+        return False
+    for key, entry in mapping.items():
+        if not isinstance(key, str) or not key.isdigit() or not isinstance(entry, dict):
+            return False
+        if not isinstance(entry.get("id"), str) or not entry["id"] or not isinstance(entry.get("name"), str):
+            return False
+        if "two_handed" in entry and not isinstance(entry["two_handed"], bool):
+            return False
+        if "max_sockets" in entry:
+            cap = entry["max_sockets"]
+            if not isinstance(cap, int) or isinstance(cap, bool) or not 0 <= cap <= 2:
+                return False
+    return not required or bool(mapping)
+
+
+def _valid_extra_constants(mapping, *, required):
+    if mapping is None:
+        return not required
+    if not isinstance(mapping, dict):
+        return False
+    for key, val in mapping.items():
+        if (
+            not isinstance(key, str)
+            or not key
+            or not isinstance(val, (int, float))
+            or isinstance(val, bool)
+            or not math.isfinite(val)
+        ):
+            return False
+    return not required or bool(mapping)
+
+
+def _valid_jewel_limits(mapping, *, required):
+    if mapping is None:
+        return not required
+    if not isinstance(mapping, dict):
+        return False
+    saw_historic = False
+    for key, entry in mapping.items():
+        if not isinstance(key, str) or not key or not isinstance(entry, dict):
+            return False
+        limit = entry.get("limit")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 255:
+            return False
+        if "group" in entry:
+            group = entry["group"]
+            if not isinstance(group, str) or not group.strip():
+                return False
+            saw_historic |= group == "Historic"
+    return not required or (bool(mapping) and saw_historic)
+
+
 def verify(archive, *, current=False):
     release = validate_locks()
     with zipfile.ZipFile(archive) as z:
@@ -250,11 +389,29 @@ def verify(archive, *, current=False):
             raise ValueError("invalid or missing mod affinity_tags")
         if not _valid_alternate_quality_stats(game.get("skill_sets", []), required=current):
             raise ValueError("invalid or missing alternate_quality_stats")
+        if not _valid_support_families(game.get("skill_sets", []), required=current):
+            raise ValueError("invalid or missing support gem_families")
+        if not _valid_unlock_constraints(game.get("passives", []), required=current):
+            raise ValueError("invalid or missing passive unlock_constraint")
+        if not _valid_base_metadata(game.get("base_items", []), required=current):
+            raise ValueError("invalid or missing base item metadata")
+        if not _valid_item_classes(game.get("item_classes"), required=current):
+            raise ValueError("invalid or missing item_classes")
+        if not _valid_extra_constants(game.get("extra_constants"), required=current):
+            raise ValueError("invalid or missing extra_constants")
+        if not _valid_item_granted_skills(game.get("item_granted_skills"), required=current):
+            raise ValueError("invalid or missing item_granted_skills")
+        if not _valid_jewel_limits(game.get("jewel_limits"), required=current):
+            raise ValueError("invalid or missing jewel_limits")
         catalog = read("ui-catalog.json")
         if catalog["meta"] != dict(meta, schema_version=1):
             raise ValueError("catalog does not match the game")
         if not _valid_passive_recipes(catalog.get("passives", []), required=current):
             raise ValueError("invalid or missing passive recipes")
+        if not _valid_unlock_constraints(catalog.get("passives", []), required=current):
+            raise ValueError("invalid or missing catalog unlock_constraint")
+        if not _valid_base_metadata(catalog.get("bases", []), required=current):
+            raise ValueError("invalid or missing catalog base metadata")
         recipe_emotions = {
             emotion
             for passive in catalog.get("passives", [])

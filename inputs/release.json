@@ -1,6 +1,6 @@
 {
   "game_patch": "1.0.1.2.2",
-  "revision": 6,
+  "revision": 7,
   "tree": {
     "commit": "1a72b08b75823aae3110523a81f164a99511e7e7",
     "bytes": 5366995,
@@ -20,5 +20,5 @@
       "sha256": "9474f0f108afa77bc3aeae6ce9520d5a7fba345b651825c88e4ff8ebfa4bf6fe"
     }
   },
-  "runtime_sha256": "4ae7607a618ab37b1afb9bcc5a6121015a30c22feaa9e9247583608a3b658014"
+  "runtime_sha256": "8f338384e971fd830810051aef5e7ecb3b8dd56196eb803521c3176c2a0adee6"
 }

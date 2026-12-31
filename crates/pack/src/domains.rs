@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pobr_data_model::{
-    ArmourProps, BaseItemRecord, FlaskProps, MonsterLevelRecord, MonsterVarietyRecord,
-    PassiveNodeRecord, SkillLevelRecord, WeaponProps,
+    ArmourProps, BaseItemRecord, ClassRecord, FlaskProps, ItemClassRecord, ItemGrantedSkill,
+    MonsterLevelRecord, MonsterVarietyRecord, PassiveNodeRecord, SkillLevelRecord,
+    UnlockConstraint, WeaponProps,
 };
 use serde::Deserialize;
 
@@ -15,11 +16,23 @@ mod buffs;
 pub(crate) use augments::base_inputs;
 pub(crate) use buffs::player_buffs;
 
+pub(super) type CompiledPassives = (
+    Vec<PassiveNodeRecord>,
+    ClassOverrides,
+    BTreeMap<String, ClassRecord>,
+);
+
 pub(super) fn compile_passives(
     facts: &Facts,
     ps_by_row: &BTreeMap<usize, PassiveSkillRow>,
-) -> Result<(Vec<PassiveNodeRecord>, ClassOverrides), String> {
+) -> Result<CompiledPassives, String> {
     let asc_by_row = facts.ids("Ascendancy")?;
+    let asc_names: BTreeMap<String, String> = facts
+        .table::<AscendancyNameRow>("Ascendancy")?
+        .rows
+        .into_iter()
+        .map(|r| (r.values.id, r.values.name))
+        .collect();
     let passives_doc: PassivesJson = facts.json("Graph")?;
     let mut stats_by_def_row: BTreeMap<usize, Vec<(String, i32)>> = BTreeMap::new();
     for def in passives_doc.definitions {
@@ -31,13 +44,79 @@ pub(super) fn compile_passives(
         stats_by_def_row.insert(def.definition.row, stats);
     }
 
+    let asc_ids: BTreeSet<&str> = asc_by_row.values().map(String::as_str).collect();
     let mut node_positions = BTreeMap::new();
-    {
-        let doc: OfficialTreeDoc = facts.json("Tree")?;
-        for (k, node) in doc.nodes {
-            if let (Ok(gid), Some(x), Some(y)) = (k.parse::<u32>(), node.x, node.y) {
+    let mut unlock_constraints: BTreeMap<u32, UnlockConstraint> = BTreeMap::new();
+    let mut tree_flags: BTreeMap<u32, TreeNodeFlags> = BTreeMap::new();
+    let mut class_starts: BTreeMap<usize, u32> = BTreeMap::new();
+    let doc: OfficialTreeDoc = facts.json("Tree")?;
+    for (id, node) in &doc.skill_overrides {
+        if node.unlock_constraint.is_some()
+            || node.is_blighted
+            || node.multiple_choice_parent.is_some()
+            || node.granted_passive_points != 0
+            || node.passive_points_granted != 0
+            || node.weapon_passive_points_granted != 0
+        {
+            return Err(format!(
+                "unexpected tree constraint or point delta on skill override {id}"
+            ));
+        }
+        if node.is_free {
+            tree_flags.entry(*id).or_default().is_free = true;
+        }
+    }
+    for (k, node) in &doc.nodes {
+        if let Ok(gid) = k.parse::<u32>() {
+            if let (Some(x), Some(y)) = (node.x, node.y) {
                 node_positions.insert(gid, (x.round() as i32, y.round() as i32));
             }
+            for &idx in &node.class_start_index {
+                class_starts
+                    .insert(idx, gid)
+                    .is_none()
+                    .ok_or("duplicate class start")?;
+            }
+            if node.granted_passive_points != 0 && node.passive_points_granted != 0 {
+                return Err(format!("conflicting passive point grants on passive {gid}"));
+            }
+            let granted_passive_points = node.granted_passive_points + node.passive_points_granted;
+            if node.is_blighted
+                || node.is_free
+                || node.multiple_choice_parent.is_some()
+                || granted_passive_points != 0
+                || node.weapon_passive_points_granted != 0
+            {
+                tree_flags.insert(
+                    gid,
+                    TreeNodeFlags {
+                        is_blighted: node.is_blighted,
+                        is_free: node.is_free,
+                        multiple_choice_parent: node.multiple_choice_parent,
+                        granted_passive_points,
+                        weapon_passive_points: node.weapon_passive_points_granted,
+                    },
+                );
+            }
+            if let Some(mut uc) = node.unlock_constraint.clone() {
+                if let Some(asc) = uc.ascendancy.as_deref()
+                    && (asc.is_empty() || !asc_ids.contains(asc))
+                {
+                    return Err(format!(
+                        "unknown unlockConstraint ascendancy `{asc}` on passive {gid}"
+                    ));
+                }
+                uc.nodes.sort_unstable();
+                uc.nodes.dedup();
+                if uc.ascendancy.is_none() && uc.nodes.is_empty() {
+                    return Err(format!("empty unlockConstraint on passive {gid}"));
+                }
+                unlock_constraints.insert(gid, uc);
+            }
+        } else if node.unlock_constraint.is_some() {
+            return Err(format!(
+                "skipped tree node {k} carries unexpected unlockConstraint"
+            ));
         }
     }
 
@@ -56,6 +135,7 @@ pub(super) fn compile_passives(
                     .ok_or_else(|| format!("Ascendancy missing row {r} for passive {}", ps.id))
             })
             .transpose()?;
+        let flags = tree_flags.get(&gid).copied().unwrap_or_default();
         out.push(PassiveNodeRecord {
             graph_id: gid,
             id: ps.id.clone(),
@@ -63,7 +143,15 @@ pub(super) fn compile_passives(
             is_keystone: ps.is_keystone,
             is_notable: ps.is_notable,
             is_jewel_socket: ps.is_jewel_socket,
+            is_attribute: ps.is_attribute,
+            is_quest_reward: ps.quest_flag.is_some(),
             ascendancy,
+            unlock_constraint: None,
+            is_blighted: flags.is_blighted,
+            is_free: flags.is_free,
+            multiple_choice_parent: flags.multiple_choice_parent,
+            granted_passive_points: flags.granted_passive_points,
+            weapon_passive_points: flags.weapon_passive_points,
             connections,
             stats: stats_by_def_row.get(&row).cloned().unwrap_or_default(),
             pos: node_positions.get(&gid).copied(),
@@ -97,7 +185,7 @@ pub(super) fn compile_passives(
         }
         push(gid, row, Vec::new())?;
     }
-    for node in &out {
+    for node in &mut out {
         for &target in &node.connections {
             graph_ids.contains(&target).ok_or_else(|| {
                 format!(
@@ -106,6 +194,30 @@ pub(super) fn compile_passives(
                 )
             })?;
         }
+        if let Some(parent) = node.multiple_choice_parent {
+            graph_ids.contains(&parent).ok_or_else(|| {
+                format!(
+                    "multipleChoiceParent on passive {} references unknown graph_id {parent}",
+                    node.graph_id
+                )
+            })?;
+        }
+        if let Some(uc) = unlock_constraints.remove(&node.graph_id) {
+            for &req in &uc.nodes {
+                graph_ids.contains(&req).ok_or_else(|| {
+                    format!(
+                        "unlockConstraint on passive {} references unknown graph_id {req}",
+                        node.graph_id
+                    )
+                })?;
+            }
+            node.unlock_constraint = Some(uc);
+        }
+    }
+    if let Some((gid, _)) = unlock_constraints.into_iter().next() {
+        return Err(format!(
+            "unlockConstraint on unknown passive graph_id {gid}"
+        ));
     }
     let names = facts.table::<Character>("Characters")?.index(|v| v.name);
     let mut overrides = ClassOverrides::new();
@@ -123,14 +235,85 @@ pub(super) fn compile_passives(
                 .is_none())
         .ok_or_else(|| format!("invalid {name} passive replacement {base}/{effect}"))?;
     }
-    Ok((out, overrides))
+    let mut classes = BTreeMap::new();
+    for (idx, class) in doc.classes.into_iter().enumerate() {
+        if class.name.is_empty() || class.ascendancies.is_empty() {
+            continue;
+        }
+        let start_node = class_starts
+            .get(&idx)
+            .copied()
+            .filter(|gid| graph_ids.contains(gid));
+        let ascendancies = class
+            .ascendancies
+            .into_iter()
+            .filter_map(|a| {
+                let id = a.id?;
+                let display = asc_names.get(&id).map(String::as_str).or(a.name.as_deref());
+                (!display.is_some_and(|n| n.starts_with("[DNT"))).then_some(id)
+            })
+            .collect();
+        classes.insert(
+            class.name,
+            ClassRecord {
+                base_str: class.base_str,
+                base_dex: class.base_dex,
+                base_int: class.base_int,
+                start_node,
+                ascendancies,
+            },
+        );
+    }
+    Ok((out, overrides, classes))
 }
+
+pub(super) type CompiledBases = (
+    Vec<BaseItemRecord>,
+    BTreeMap<u16, ItemClassRecord>,
+    BTreeMap<String, ItemGrantedSkill>,
+);
 
 pub(super) fn compile_base_items(
     facts: &Facts,
     base_doc: TableDoc<BaseItemRow>,
     mod_ids_by_row: &BTreeMap<usize, String>,
-) -> Result<Vec<BaseItemRecord>, String> {
+    socketable_classes: &BTreeSet<u16>,
+    skill_gem_effects: &BTreeMap<usize, Vec<String>>,
+) -> Result<CompiledBases, String> {
+    let tags_by_row = facts.ids("Tags")?;
+    let two_hand_classes: BTreeSet<u16> = facts
+        .table::<WieldableClassRow>("WieldableClasses")?
+        .rows
+        .into_iter()
+        .filter_map(|r| r.values.two_weapon_slots.then_some(r.values.item_class?))
+        .collect();
+    let mut item_classes: BTreeMap<u16, ItemClassRecord> = BTreeMap::new();
+    for r in facts.table::<ItemClassRow>("ItemClasses")?.rows {
+        let v = r.values;
+        if v.id.is_empty() {
+            continue;
+        }
+        let idx = u16::try_from(r.row).map_err(|e| e.to_string())?;
+        let two_handed = two_hand_classes.contains(&idx);
+        let max_sockets = if !socketable_classes.contains(&idx) {
+            0
+        } else if v.id == "Body Armour" || two_handed {
+            2
+        } else {
+            1
+        };
+        item_classes.insert(
+            idx,
+            ItemClassRecord {
+                id: v.id,
+                name: v.name,
+                two_handed,
+                max_sockets,
+                flags: v.item_class_flags,
+            },
+        );
+    }
+
     let weapon_doc = facts.table::<WeaponTypeRow>("WeaponTypes")?;
     let armour_doc = facts.table::<ArmourTypeRow>("ArmourTypes")?;
     let sh_doc = facts.table::<ShieldTypeRow>("ShieldTypes")?;
@@ -182,15 +365,89 @@ pub(super) fn compile_base_items(
         }
     }
 
-    let mut req_strs: BTreeMap<usize, u16> = BTreeMap::new();
+    let mut attr_reqs: BTreeMap<usize, [u16; 3]> = BTreeMap::new();
     if let Some(req_doc) = facts.optional_json::<TableDoc<AttrReqRow>>("AttributeRequirements")? {
         for r in req_doc.rows {
-            if let Some(bt) = r.values.base_item_type
-                && r.values.req_str > 0
-            {
-                req_strs.insert(bt, r.values.req_str);
+            if let Some(bt) = r.values.base_item_type {
+                let req = [r.values.req_str, r.values.req_dex, r.values.req_int];
+                if req.iter().any(|&v| v > 0) {
+                    attr_reqs.insert(bt, req);
+                }
             }
         }
+    }
+
+    let base_ids_by_row: BTreeMap<usize, &str> = base_doc
+        .rows
+        .iter()
+        .filter(|r| !r.values.id.is_empty())
+        .map(|r| (r.row, r.values.id.as_str()))
+        .collect();
+    let mut granted_by_base: BTreeMap<usize, (Vec<String>, bool)> = BTreeMap::new();
+    let mut item_granted_skills: BTreeMap<String, ItemGrantedSkill> = BTreeMap::new();
+    for r in facts
+        .table::<ItemInherentSkillRow>("ItemInherentSkills")?
+        .rows
+    {
+        let v = r.values;
+        let bt_row = v
+            .base_item_type
+            .ok_or_else(|| format!("ItemInherentSkills row {} missing BaseItemType", r.row))?;
+        let &base_id = base_ids_by_row.get(&bt_row).ok_or_else(|| {
+            format!(
+                "ItemInherentSkills row {} references unknown BaseItemType row {bt_row}",
+                r.row
+            )
+        })?;
+        if v.skills_granted.is_empty() {
+            return Err(format!(
+                "ItemInherentSkills row {} ({base_id}) has empty SkillsGranted",
+                r.row
+            ));
+        }
+        let (base_grants, base_no_res) = granted_by_base
+            .entry(bt_row)
+            .or_insert_with(|| (Vec::new(), v.no_reservation));
+        if *base_no_res != v.no_reservation {
+            return Err(format!(
+                "conflicting ItemInherentSkills.NoReservation on base `{base_id}`"
+            ));
+        }
+        for sg_row in v.skills_granted {
+            let effs = skill_gem_effects.get(&sg_row).ok_or_else(|| {
+                format!(
+                    "ItemInherentSkills row {} ({base_id}) references unknown SkillGem row {sg_row}",
+                    r.row
+                )
+            })?;
+            if effs.is_empty() {
+                return Err(format!(
+                    "ItemInherentSkills row {} ({base_id}) SkillGem row {sg_row} grants no effect",
+                    r.row
+                ));
+            }
+            for effect_id in effs {
+                if !base_grants.contains(effect_id) {
+                    base_grants.push(effect_id.clone());
+                }
+                let entry = item_granted_skills
+                    .entry(effect_id.clone())
+                    .or_insert_with(|| ItemGrantedSkill {
+                        base_items: Vec::new(),
+                        no_reservation: v.no_reservation,
+                    });
+                if entry.no_reservation != v.no_reservation {
+                    return Err(format!(
+                        "conflicting ItemInherentSkills.NoReservation for effect `{effect_id}`"
+                    ));
+                }
+                entry.base_items.push(base_id.to_owned());
+            }
+        }
+    }
+    for grant in item_granted_skills.values_mut() {
+        grant.base_items.sort();
+        grant.base_items.dedup();
     }
 
     let flasks = compile_flasks(facts, &base_doc)?;
@@ -210,19 +467,49 @@ pub(super) fn compile_base_items(
             })?;
             implicit_mods.push(mod_id.clone());
         }
+        let mut tags = Vec::with_capacity(v.tags.len());
+        for tag_fk in v.tags {
+            let tag = tags_by_row.get(&tag_fk).ok_or_else(|| {
+                format!(
+                    "BaseItemTypes.json row {} ({}) references unknown Tags row {tag_fk}",
+                    r.row, v.id
+                )
+            })?;
+            if !tags.contains(tag) {
+                tags.push(tag.clone());
+            }
+        }
+        let has_tag = |name: &str| tags.iter().any(|t| t == name);
+        let hidden = has_tag("runeforged")
+            || has_tag("demigods")
+            || (has_tag("not_for_sale") && !has_tag("jewel"))
+            || v.id.contains("Unique")
+            || v.id.contains("Verisium");
+        let item_class = v.item_class.unwrap_or(0);
+        let max_sockets = item_classes.get(&item_class).map_or(0, |c| c.max_sockets);
+        let [req_str, req_dex, req_int] = attr_reqs.get(&r.row).copied().unwrap_or_default();
+        let (granted_skills, no_reservation_grants) =
+            granted_by_base.remove(&r.row).unwrap_or_default();
         out.push(BaseItemRecord {
             id: v.id,
             name: v.name,
-            item_class: v.item_class.unwrap_or(0),
+            item_class,
             drop_level: v.drop_level.unwrap_or(0),
             implicit_mods,
+            tags,
             weapon: weapons.get(&r.row).copied(),
             armour: armours.get(&r.row).copied(),
             flask: flasks.get(&r.row).copied(),
-            req_str: req_strs.get(&r.row).copied().unwrap_or(0),
+            req_str,
+            req_dex,
+            req_int,
+            hidden,
+            max_sockets,
+            granted_skills,
+            no_reservation_grants,
         });
     }
-    Ok(out)
+    Ok((out, item_classes, item_granted_skills))
 }
 
 fn compile_flasks(
@@ -627,6 +914,31 @@ pub(super) struct BaseItemRow {
     drop_level: Option<u16>,
     #[serde(rename = "Implicit_Mods", default)]
     implicit_mods: Vec<usize>,
+    #[serde(default)]
+    tags: Vec<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct ItemClassRow {
+    id: String,
+    name: String,
+    item_class_flags: Vec<u16>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WieldableClassRow {
+    item_class: Option<u16>,
+    two_weapon_slots: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct ItemInherentSkillRow {
+    base_item_type: Option<usize>,
+    skills_granted: Vec<usize>,
+    no_reservation: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -649,18 +961,64 @@ struct ShieldTypeRow {
     block: i32,
 }
 
-#[derive(Deserialize)]
-struct OfficialTreeDoc {
-    #[serde(default)]
-    nodes: BTreeMap<String, OfficialTreeNode>,
+#[derive(Default, Clone, Copy)]
+struct TreeNodeFlags {
+    is_blighted: bool,
+    is_free: bool,
+    multiple_choice_parent: Option<u32>,
+    granted_passive_points: i16,
+    weapon_passive_points: i16,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct AscendancyNameRow {
+    id: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
+struct OfficialTreeClass {
+    name: String,
+    #[serde(default)]
+    base_str: i32,
+    #[serde(default)]
+    base_dex: i32,
+    #[serde(default)]
+    base_int: i32,
+    #[serde(default)]
+    ascendancies: Vec<OfficialTreeAsc>,
+}
+
+#[derive(Deserialize)]
+struct OfficialTreeAsc {
+    id: Option<String>,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OfficialTreeDoc {
+    #[serde(default)]
+    classes: Vec<OfficialTreeClass>,
+    #[serde(default)]
+    nodes: BTreeMap<String, OfficialTreeNode>,
+    #[serde(default, rename = "skillOverrides")]
+    skill_overrides: BTreeMap<u32, OfficialTreeNode>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 struct OfficialTreeNode {
-    #[serde(default)]
     x: Option<f64>,
-    #[serde(default)]
     y: Option<f64>,
+    class_start_index: Vec<usize>,
+    unlock_constraint: Option<UnlockConstraint>,
+    is_blighted: bool,
+    is_free: bool,
+    multiple_choice_parent: Option<u32>,
+    granted_passive_points: i16,
+    passive_points_granted: i16,
+    weapon_passive_points_granted: i16,
 }
 
 #[derive(Default, Deserialize)]
@@ -668,6 +1026,8 @@ struct OfficialTreeNode {
 struct AttrReqRow {
     base_item_type: Option<usize>,
     req_str: u16,
+    req_dex: u16,
+    req_int: u16,
 }
 
 #[derive(Default, Deserialize)]
