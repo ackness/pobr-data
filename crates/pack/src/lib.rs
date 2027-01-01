@@ -445,6 +445,10 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         Ok(out)
     };
 
+    let active_skill_rows: BTreeSet<usize> = active_skills.keys().copied().collect();
+    let (buff_templates, tactician_buffs) =
+        domains::player_buffs(&facts, &stat_by_row, &active_skill_rows)?;
+
     let mut effects = BTreeMap::new();
     let mut skill_sets = Vec::with_capacity(ge_table.rows.len());
     let mut pack_types = BTreeMap::new();
@@ -552,6 +556,12 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
                 added_skill_types: support_types(&ge.added_active_skill_types)?,
                 added_minion_skill_types: support_types(&ge.added_minion_active_skill_types)?,
                 ignore_minion_types: is_primary && ge.ignore_minion_types,
+                tactician_buff: if is_primary {
+                    ge.active_skill
+                        .and_then(|as_row| tactician_buffs.get(&as_row).cloned())
+                } else {
+                    None
+                },
                 ..Default::default()
             });
         }
@@ -675,9 +685,9 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         &mod_ids_by_row,
         &base_inputs.socketable_classes,
         &skill_gem_effects,
+        &stat_by_row,
     )?;
 
-    let buff_templates = domains::player_buffs(&facts, &stat_by_row)?;
     let skill_levels = domains::compile_skill_levels(&facts, &effects, &stat_by_row)?;
     let monster_levels = domains::compile_monster_levels(&facts)?;
     let minion_level_scaling = domains::compile_minion_level_scaling(&facts)?;

@@ -488,6 +488,7 @@ class Inputs(unittest.TestCase):
             item_granted_skills=None,
             jewel_limits=None,
             unique_mods=None,
+            buff_templates=None,
             display_entries=None,
             trade_catalog=trade_doc,
         ):
@@ -513,7 +514,26 @@ class Inputs(unittest.TestCase):
             default_bases = [
                 {"id": "Metadata/Items/Armours/BodyArmours/FourBody1", "max_sockets": 2},
                 {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+                {
+                    "id": "Metadata/Items/Flasks/FourCharm11",
+                    "flask": {
+                        "max_charges": 80,
+                        "charges_used": 80,
+                        "duration_ms": 4000,
+                        "life": 0,
+                        "mana": 0,
+                    },
+                    "flask_buff_stats": [["base_cold_damage_resistance_%", 18]],
+                },
             ]
+            default_buff_templates = {
+                "ArchonElemental": {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}},
+                "ArchonFire": {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}},
+                "PlayerTacticianRipwireAura": {
+                    "duration": 0.0,
+                    "stats": {"base_cold_damage_resistance_%": 20},
+                },
+            }
             default_entries = {
                 "Liquid Envy": "液化嫉妒",
                 "Diluted Liquid Ire": "稀释的液化愤怒",
@@ -535,8 +555,10 @@ class Inputs(unittest.TestCase):
                     [
                         {
                             "effect_id": "SparkPlayer",
+                            "is_primary": True,
                             "alternate_quality_stats": [["base_number_of_projectiles", 150]],
                             "gem_families": ["FreshClip"],
+                            "tactician_buff": "PlayerTacticianRipwireAura",
                         }
                     ]
                     if skill_sets is None
@@ -545,6 +567,10 @@ class Inputs(unittest.TestCase):
                 "passives": default_game_passives if game_passives is None else game_passives,
                 "base_items": default_bases if base_items is None else base_items,
             }
+            if buff_templates is None:
+                game_doc["buff_templates"] = default_buff_templates
+            elif buff_templates is not False:
+                game_doc["buff_templates"] = buff_templates
             if item_classes is None:
                 game_doc["item_classes"] = {
                     "24": {"id": "Body Armour", "name": "Body Armours", "max_sockets": 2}
@@ -764,11 +790,123 @@ class Inputs(unittest.TestCase):
                     item_granted_skills=False,
                     jewel_limits=False,
                     unique_mods=False,
+                    buff_templates=False,
                     trade_catalog=None,
                 )
             ),
             meta,
         )
+        with self.assertRaisesRegex(ValueError, "buff_templates"):
+            verify(
+                archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, buff_templates={}),
+                current=True,
+            )
+        for bad_buffs in (
+            {"ArchonElemental": {"duration": -1.0, "stats": {"base_cold_damage_resistance_%": 25}}},
+            {"ArchonElemental": {"duration": 10.0, "stats": {}}},
+            {"ArchonElemental": {"duration": 10.0, "stats": {"unknown": 25}}},
+            {"ArchonElemental": {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 0}}},
+        ):
+            with self.assertRaisesRegex(ValueError, "buff_templates"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        buff_templates=bad_buffs,
+                    ),
+                    current=True,
+                )
+        for bad_charm_bases in (
+            [
+                {"id": "Metadata/Items/Armours/BodyArmours/FourBody1", "max_sockets": 2},
+                {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+                {
+                    "id": "Metadata/Items/Flasks/FourCharm11",
+                    "flask": {
+                        "max_charges": 80,
+                        "charges_used": 80,
+                        "duration_ms": 4000,
+                        "life": 0,
+                        "mana": 0,
+                    },
+                },
+            ],
+            [
+                {"id": "Metadata/Items/Armours/BodyArmours/FourBody1", "max_sockets": 2},
+                {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+                {
+                    "id": "Metadata/Items/Flasks/FourCharm11",
+                    "flask": {
+                        "max_charges": 80,
+                        "charges_used": 80,
+                        "duration_ms": 4000,
+                        "life": 0,
+                        "mana": 0,
+                    },
+                    "flask_buff_stats": [["not-a-stat", 18]],
+                },
+            ],
+            [
+                {
+                    "id": "Metadata/Items/Armours/BodyArmours/FourBody1",
+                    "max_sockets": 2,
+                    "flask_buff_stats": [["base_cold_damage_resistance_%", 18]],
+                },
+                {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "flask_buff_stats"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        base_items=bad_charm_bases,
+                    ),
+                    current=True,
+                )
+        for bad_tactician in (
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": True,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                }
+            ],
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": False,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                    "tactician_buff": "PlayerTacticianRipwireAura",
+                }
+            ],
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": True,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                    "tactician_buff": "MissingBuff",
+                }
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "tactician_buff"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        skill_sets=bad_tactician,
+                    ),
+                    current=True,
+                )
         with self.assertRaisesRegex(ValueError, "unique_mods"):
             verify(
                 archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, unique_mods=False),

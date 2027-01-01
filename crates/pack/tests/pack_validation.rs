@@ -1269,3 +1269,277 @@ fn projects_and_validates_unique_mod_affinities_and_locale_unique_jewel_names() 
         assert!(err.contains("unique_jewel_names"), "{err}");
     }
 }
+
+#[test]
+fn charm_utility_buffs_tactician_auras_and_player_buff_templates_compile_and_fail_closed() {
+    let constants = game_constants();
+    let stats = r#"{"rows":[
+        {"_row":0,"values":{"Id":"base_chaos_damage_resistance_%","IsLocal":false}},
+        {"_row":1,"values":{"Id":"base_immune_to_freeze","IsLocal":false}},
+        {"_row":2,"values":{"Id":"skill_speed_+%","IsLocal":false}},
+        {"_row":3,"values":{"Id":"fire_damage_with_spell_skills_+%_final_from_archon_buff","IsLocal":false}},
+        {"_row":4,"values":{"Id":"have_archon_fire","IsLocal":false}},
+        {"_row":5,"values":{"Id":"base_movement_velocity_+%","IsLocal":false}},
+        {"_row":6,"values":{"Id":"buff_impl_stat","IsLocal":false}}
+    ]}"#;
+    let base_items = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Metadata/Items/Flasks/FourCharm1","Name":"Thawing Charm","ItemClass":0,"DropLevel":1}},
+        {"_row":1,"values":{"Id":"Metadata/Items/Flasks/FourCharm11","Name":"Amethyst Charm","ItemClass":0,"DropLevel":1}},
+        {"_row":2,"values":{"Id":"Metadata/Items/Flasks/FourFlaskLife1","Name":"Lesser Life Flask","ItemClass":0,"DropLevel":1}}
+    ]}"#;
+    let charges = r#"{"rows":[
+        {"_row":0,"values":{"BaseItemTypesKey":"Metadata/Items/Flasks/FourCharm1","MaxCharges":80,"PerCharge":80}},
+        {"_row":1,"values":{"BaseItemTypesKey":"Metadata/Items/Flasks/FourCharm11","MaxCharges":80,"PerCharge":80}},
+        {"_row":2,"values":{"BaseItemTypesKey":"Metadata/Items/Flasks/FourFlaskLife1","MaxCharges":70,"PerCharge":10}}
+    ]}"#;
+    let buff_defs = r#"{"rows":[
+        {"_row":0,"values":{"GrantedStats":[],"GrantedFlags":[1]}},
+        {"_row":1,"values":{"GrantedStats":[0],"GrantedFlags":[]}},
+        {"_row":2,"values":{"GrantedStats":[2],"GrantedFlags":[]}},
+        {"_row":3,"values":{"GrantedStats":[3],"GrantedFlags":[4]}},
+        {"_row":4,"values":{"GrantedStats":[5],"GrantedFlags":[]}},
+        {"_row":5,"values":{"GrantedStats":[6],"GrantedFlags":[]}}
+    ]}"#;
+    let utility_buffs = r#"{"rows":[
+        {"_row":0,"values":{"BuffDefinition":0,"StatValues":[]}},
+        {"_row":1,"values":{"BuffDefinition":1,"StatValues":[18]}}
+    ]}"#;
+    let flasks = r#"{"rows":[
+        {"_row":0,"values":{"BaseItemType":0,"RecoveryTime":30,"LifePerUse":0,"ManaPerUse":0,"UtilityBuff":[0]}},
+        {"_row":1,"values":{"BaseItemType":1,"RecoveryTime":40,"LifePerUse":0,"ManaPerUse":0,"UtilityBuff":[1]}},
+        {"_row":2,"values":{"BaseItemType":2,"RecoveryTime":30,"LifePerUse":50,"ManaPerUse":0,"UtilityBuff":[]}}
+    ]}"#;
+    let active_skills = r#"{"rows":[
+        {"_row":7,"values":{"Id":"artillery_ballista","DisplayedName":"Artillery Ballista"}}
+    ]}"#;
+    let buff_templates = r#"{"rows":[
+        {"_row":10,"values":{"Id":"PlayerTacticianRipwireAura","BuffDefinition":2,"Buff_StatValues":[20],"Unknown0":0}},
+        {"_row":11,"values":{"Id":"ArchonFire","BuffDefinition":3,"Buff_StatValues":[25],"Unknown0":10}},
+        {"_row":12,"values":{"Id":"DeadeyeTailwind","BuffDefinition":4,"Buff_StatValues":[1],"Unknown0":0}},
+        {"_row":13,"values":{"Id":"UnrelatedPoE1Buff","BuffDefinition":4,"Buff_StatValues":[99],"Unknown0":0}}
+    ]}"#;
+    let tactician = r#"{"rows":[
+        {"_row":0,"values":{"ActiveSkill":7,"BuffTemplate":10}}
+    ]}"#;
+    let stat_sets = r#"{"rows":[
+        {"_row":0,"values":{"Id":"ArtilleryPrimary"}},
+        {"_row":1,"values":{"Id":"ArtillerySecondary"}}
+    ]}"#;
+    let effects = r#"{"rows":[
+        {"_row":0,"values":{"Id":"ArtilleryBallistaPlayer","ActiveSkill":7,"Unknown6":0,"StatSet":0,"AdditionalStatSets":[1]}}
+    ]}"#;
+
+    let raw = inputs(&[
+        ("GameConstants", &constants),
+        ("Stats", stats),
+        ("BaseItemTypes", base_items),
+        ("ComponentCharges", charges),
+        ("BuffDefinitions", buff_defs),
+        ("UtilityFlaskBuffs", utility_buffs),
+        ("Flasks", flasks),
+        ("ActiveSkills", active_skills),
+        ("BuffTemplates", buff_templates),
+        ("TacticianTotemBuffs", tactician),
+        ("GrantedEffectStatSets", stat_sets),
+        ("GrantedEffects", effects),
+    ]);
+    let (pack, _, _) = pobr_pack::compile(&raw).unwrap();
+
+    // Base charm buffs compiled cleanly onto BaseItemRecord; life flask stays empty.
+    assert_eq!(
+        pack.base_item("Metadata/Items/Flasks/FourCharm1")
+            .unwrap()
+            .flask_buff_stats,
+        vec![("base_immune_to_freeze".into(), 1)]
+    );
+    assert_eq!(
+        pack.base_item("Metadata/Items/Flasks/FourCharm11")
+            .unwrap()
+            .flask_buff_stats,
+        vec![("base_chaos_damage_resistance_%".into(), 18)]
+    );
+    assert!(
+        pack.base_item("Metadata/Items/Flasks/FourFlaskLife1")
+            .unwrap()
+            .flask_buff_stats
+            .is_empty()
+    );
+
+    // Player buff templates include Tactician, ArchonFire, DeadeyeTailwind and exclude unrelated PoE1 rows.
+    assert_eq!(pack.buff_templates.len(), 3);
+    assert_eq!(
+        pack.buff_templates["ArchonFire"]
+            .stats
+            .get("fire_damage_with_spell_skills_+%_final_from_archon_buff"),
+        Some(&25)
+    );
+    assert_eq!(
+        pack.buff_templates["ArchonFire"]
+            .stats
+            .get("have_archon_fire"),
+        Some(&1)
+    );
+    assert_eq!(
+        pack.buff_templates["DeadeyeTailwind"]
+            .stats
+            .get("base_movement_velocity_+%"),
+        Some(&1)
+    );
+    assert!(!pack.buff_templates.contains_key("UnrelatedPoE1Buff"));
+
+    // Tactician buff attaches only to primary stat set, never secondary sets.
+    let primary = pack.primary_skill_set("ArtilleryBallistaPlayer").unwrap();
+    assert_eq!(
+        primary.tactician_buff.as_deref(),
+        Some("PlayerTacticianRipwireAura")
+    );
+    let secondary = pack
+        .skill_sets
+        .iter()
+        .find(|s| s.effect_id == "ArtilleryBallistaPlayer" && !s.is_primary)
+        .unwrap();
+    assert!(secondary.tactician_buff.is_none());
+
+    // Round-trip + legacy schema-18 compatibility (omitted optional fields).
+    let parsed =
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&pack).unwrap()).unwrap();
+    assert_eq!(
+        parsed
+            .base_item("Metadata/Items/Flasks/FourCharm11")
+            .unwrap()
+            .flask_buff_stats,
+        vec![("base_chaos_damage_resistance_%".into(), 18)]
+    );
+    let mut legacy = serde_json::to_value(&pack).unwrap();
+    for b in legacy["base_items"].as_array_mut().unwrap() {
+        b.as_object_mut().unwrap().remove("flask_buff_stats");
+    }
+    for s in legacy["skill_sets"].as_array_mut().unwrap() {
+        s.as_object_mut().unwrap().remove("tactician_buff");
+    }
+    let legacy_pack =
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(
+        legacy_pack
+            .base_item("Metadata/Items/Flasks/FourCharm11")
+            .unwrap()
+            .flask_buff_stats
+            .is_empty()
+    );
+    assert!(
+        legacy_pack
+            .primary_skill_set("ArtilleryBallistaPlayer")
+            .unwrap()
+            .tactician_buff
+            .is_none()
+    );
+
+    // Fail-closed compile checks.
+    reject(
+        &[
+            ("Stats", stats),
+            ("BaseItemTypes", base_items),
+            ("ComponentCharges", charges),
+            ("BuffDefinitions", buff_defs),
+            ("UtilityFlaskBuffs", utility_buffs),
+            (
+                "Flasks",
+                r#"{"rows":[{"_row":0,"values":{"BaseItemType":0,"RecoveryTime":30,"LifePerUse":0,"ManaPerUse":0,"UtilityBuff":[]}}]}"#,
+            ),
+        ],
+        "empty_charm_buff",
+        &["missing charm utility buff"],
+    );
+    reject(
+        &[
+            ("Stats", stats),
+            ("BaseItemTypes", base_items),
+            ("ComponentCharges", charges),
+            ("BuffDefinitions", buff_defs),
+            ("UtilityFlaskBuffs", utility_buffs),
+            (
+                "Flasks",
+                r#"{"rows":[{"_row":0,"values":{"BaseItemType":0,"RecoveryTime":30,"LifePerUse":0,"ManaPerUse":0,"UtilityBuff":[99]}}]}"#,
+            ),
+        ],
+        "missing_utility_buff_fk",
+        &["unknown UtilityFlaskBuffs row 99"],
+    );
+    reject(
+        &[
+            ("Stats", stats),
+            ("ActiveSkills", active_skills),
+            ("BuffDefinitions", buff_defs),
+            ("BuffTemplates", buff_templates),
+            (
+                "TacticianTotemBuffs",
+                r#"{"rows":[{"_row":0,"values":{"ActiveSkill":999,"BuffTemplate":10}}]}"#,
+            ),
+        ],
+        "tactician_unknown_skill",
+        &["unknown ActiveSkill 999"],
+    );
+    reject(
+        &[
+            ("Stats", stats),
+            ("ActiveSkills", active_skills),
+            ("BuffDefinitions", buff_defs),
+            ("BuffTemplates", buff_templates),
+            (
+                "TacticianTotemBuffs",
+                r#"{"rows":[{"_row":0,"values":{"ActiveSkill":7,"BuffTemplate":999}}]}"#,
+            ),
+        ],
+        "tactician_unknown_template",
+        &["unknown BuffTemplate 999"],
+    );
+    reject(
+        &[
+            ("Stats", stats),
+            ("BuffDefinitions", buff_defs),
+            (
+                "BuffTemplates",
+                r#"{"rows":[{"_row":0,"values":{"Id":"DeadeyeTailwind","BuffDefinition":5,"Buff_StatValues":[1],"Unknown0":0}}]}"#,
+            ),
+        ],
+        "buff_impl_stat",
+        &["buff_impl_stat"],
+    );
+
+    // Fail-closed model validation checks on GamePack::from_json_slice.
+    {
+        let mut bad = serde_json::to_value(&pack).unwrap();
+        bad["base_items"][0]["flask_buff_stats"] = json!([["not-a-stat", 18]]);
+        let err = pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err();
+        assert!(err.contains("flask_buff_stats"), "{err}");
+    }
+    {
+        let mut bad = serde_json::to_value(&pack).unwrap();
+        bad["base_items"][0]["flask"] = Value::Null;
+        let err = pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err();
+        assert!(err.contains("flask_buff_stats"), "{err}");
+    }
+    {
+        let mut bad = serde_json::to_value(&pack).unwrap();
+        bad["skill_sets"][1]["tactician_buff"] = json!("PlayerTacticianRipwireAura");
+        let err = pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err();
+        assert!(err.contains("tactician_buff"), "{err}");
+    }
+    {
+        let mut bad = serde_json::to_value(&pack).unwrap();
+        bad["skill_sets"][0]["tactician_buff"] = json!("MissingTemplate");
+        let err = pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err();
+        assert!(err.contains("tactician_buff"), "{err}");
+    }
+    {
+        let mut bad = serde_json::to_value(&pack).unwrap();
+        bad["buff_templates"]["ArchonFire"]["stats"] = json!({"unknown_stat": 25});
+        let err = pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err();
+        assert!(err.contains("buff_templates"), "{err}");
+    }
+}
