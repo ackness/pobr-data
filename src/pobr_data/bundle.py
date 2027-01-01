@@ -339,7 +339,7 @@ def _valid_jewel_limits(mapping, *, required):
     return not required or (bool(mapping) and saw_historic)
 
 
-def _valid_unique_mod_affinities(affinities, *, required):
+def _valid_unique_mod_affinities(affinities, valid_stats, *, required):
     if not isinstance(affinities, dict):
         return False
     if "unique_mods" not in affinities:
@@ -373,7 +373,9 @@ def _valid_unique_mod_affinities(affinities, *, required):
                 not isinstance(item, list)
                 or len(item) != 3
                 or not isinstance(item[0], str)
-                or not item[0]
+                or not item[0].strip()
+                or item[0] != item[0].strip()
+                or item[0] not in valid_stats
                 or not isinstance(item[1], int)
                 or isinstance(item[1], bool)
                 or not isinstance(item[2], int)
@@ -467,7 +469,12 @@ def verify(archive, *, current=False):
             raise ValueError("invalid or missing item_granted_skills")
         if not _valid_jewel_limits(game.get("jewel_limits"), required=current):
             raise ValueError("invalid or missing jewel_limits")
-        if not _valid_unique_mod_affinities(game.get("affinities"), required=current):
+        valid_stats = {
+            s["id"]
+            for s in game.get("stats", [])
+            if isinstance(s, dict) and isinstance(s.get("id"), str) and s["id"]
+        }
+        if not _valid_unique_mod_affinities(game.get("affinities"), valid_stats, required=current):
             raise ValueError("invalid or missing unique_mods affinity metadata")
         jewel_name_keys = {
             k

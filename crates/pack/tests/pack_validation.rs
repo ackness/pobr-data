@@ -1227,6 +1227,9 @@ fn projects_and_validates_unique_mod_affinities_and_locale_unique_jewel_names() 
     for bad in [
         json!([{"stats": [], "tags": 0}]),
         json!([{"stats": [["", 1, 2]], "tags": 0}]),
+        json!([{"stats": [["   ", 1, 2]], "tags": 0}]),
+        json!([{"stats": [[" base_cold_damage_resistance_%", 1, 2]], "tags": 0}]),
+        json!([{"stats": [["not-a-stat", 1, 2]], "tags": 0}]),
         json!([{"stats": [["base_cold_damage_resistance_%", 40, 30]], "tags": 0}]),
         json!([{"stats": [["base_cold_damage_resistance_%", 10, 20]], "tags": 16}]),
     ] {

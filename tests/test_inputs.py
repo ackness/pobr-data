@@ -528,6 +528,7 @@ class Inputs(unittest.TestCase):
                 affinities_doc["unique_mods"] = unique_mods
             game_doc = {
                 "meta": meta,
+                "stats": [{"id": "base_cold_damage_resistance_%"}],
                 "affinities": affinities_doc,
                 "mods": [{"id": "IncursionArm3", "affinity_tags": 2}] if mods is None else mods,
                 "skill_sets": (
@@ -776,9 +777,12 @@ class Inputs(unittest.TestCase):
         for bad_unique_mods in (
             [],
             [{"stats": [], "tags": 2}],
-            [{"stats": [["s", 10, 5]], "tags": 2}],
-            [{"stats": [["s", 1, 2]], "tags": 8}],
-            [{"stats": [["s", True, 2]], "tags": 2}],
+            [{"stats": [["   ", 1, 2]], "tags": 2}],
+            [{"stats": [[" base_cold_damage_resistance_%", 1, 2]], "tags": 2}],
+            [{"stats": [["not-a-stat", 1, 2]], "tags": 2}],
+            [{"stats": [["base_cold_damage_resistance_%", 10, 5]], "tags": 2}],
+            [{"stats": [["base_cold_damage_resistance_%", 1, 2]], "tags": 8}],
+            [{"stats": [["base_cold_damage_resistance_%", True, 2]], "tags": 2}],
         ):
             with self.assertRaisesRegex(ValueError, "unique_mods"):
                 verify(

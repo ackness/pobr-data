@@ -565,9 +565,15 @@ impl GamePack {
             .iter()
             .all(|m| {
                 !m.stats.is_empty()
-                    && m.stats
-                        .iter()
-                        .all(|(id, min, max)| !id.is_empty() && min <= max)
+                    && m.stats.iter().all(|(id, min, max)| {
+                        !id.is_empty()
+                            && id == id.trim()
+                            && pack
+                                .stats
+                                .binary_search_by(|s| s.id.as_str().cmp(id.as_str()))
+                                .is_ok()
+                            && min <= max
+                    })
                     && (m.tags & !valid_affinity_mask) == 0
             })
             .ok_or("invalid affinities.unique_mods entry")?;
