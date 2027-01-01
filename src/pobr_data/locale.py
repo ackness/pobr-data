@@ -22,6 +22,9 @@ LABELS = {
 }
 FIELD = re.compile(r"[+-]?\{(\d*)(?::[^}]+)?\}")
 HAN = re.compile(r"[\u3400-\u9fff]")
+RGB_DOUBLE = re.compile(r"<rgb\([0-9, ]+\)>\{\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\}")
+RGB_SINGLE = re.compile(r"<rgb\([0-9, ]+\)>\{([^{}]+)\}")
+CN_MARKER = re.compile(r"^[■▪●◆★☆▲▼]+\s*")
 
 
 def strip_markup(text):
@@ -30,9 +33,13 @@ def strip_markup(text):
 
 
 def unstyle(text):
-    # Preserve the innermost value and its format placeholders.
-    text = re.sub(r"<rgb\([0-9, ]+\)>\{\{(.*)\}\}", r"\1", text)
-    return re.sub(r"<rgb\([0-9, ]+\)>\{([^{}]+)\}", r"\1", text)
+    # Preserve the innermost value and its format placeholders without greedy cross-span capture.
+    prev = None
+    while prev != text:
+        prev = text
+        text = RGB_DOUBLE.sub(r"\1", text)
+        text = RGB_SINGLE.sub(r"\1", text)
+    return text
 
 
 def name_only(text):
@@ -94,8 +101,33 @@ def signature(record):
     )
 
 
-def supplement(files, root):
-    """Fill absent Simplified Chinese groups only for the same ordered IDs and English branches."""
+def _clean_cn_branches(branches, existing_texts=None):
+    plain_keys = {
+        (tuple(b["quantifier_tokens_raw"]), strip_markup(b["template_raw"]))
+        for b in branches
+        if "<rgb(" not in b["template_raw"]
+    }
+    cleaned = []
+    seen = set()
+    for branch in branches:
+        raw = branch["template_raw"]
+        text = unstyle(raw)
+        q_key = (tuple(branch["quantifier_tokens_raw"]), strip_markup(text))
+        if existing_texts is not None and (CN_MARKER.match(text) or q_key in existing_texts):
+            continue
+        # Drop Tencent-only tier-color sub-ranges when an uncolored sibling covers the same text.
+        if "<rgb(" in raw and q_key in plain_keys:
+            continue
+        dedup_key = (tuple(branch["condition_tokens_raw"]), *q_key)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        cleaned.append({**branch, "template_raw": text})
+    return cleaned
+
+
+def supplement(files, root, *, merge_variants=False):
+    """Fill absent Simplified Chinese groups and optionally append distinct Tencent CN item branches."""
     pins = document("china")
     for name, file in files.items():
         cn = descriptions(locked(root / "china", name, pins[name]), (None, "Simplified Chinese"))
@@ -107,12 +139,21 @@ def supplement(files, root):
                 lookup[key] = groups[1] if key not in lookup else None
         for record in file["records"]:
             groups = record["groups"]
-            if not any(g["declared_language"] == "Simplified Chinese" for g in groups):
-                match = lookup.get(signature(record))
-                if match:
-                    for branch in match["branches"]:
-                        branch["template_raw"] = unstyle(branch["template_raw"])
-                    groups.append(match)
+            match = lookup.get(signature(record))
+            if not match:
+                continue
+            existing = next((g for g in groups if g["declared_language"] == "Simplified Chinese"), None)
+            if existing is None:
+                branches = _clean_cn_branches(match["branches"])
+                if branches:
+                    groups.append({**match, "branches": branches})
+            elif merge_variants:
+                existing_texts = {
+                    (tuple(b["quantifier_tokens_raw"]), strip_markup(unstyle(b["template_raw"])))
+                    for b in existing["branches"]
+                }
+                # Keep international branches first so display templates and formatters stay unchanged.
+                existing["branches"].extend(_clean_cn_branches(match["branches"], existing_texts))
 
 
 def template(original, text):
@@ -320,6 +361,32 @@ def ensure_recipe_entries(catalog, en_bases, loc_bases, entries, lang):
         entries[name] = next(iter(values))
 
 
+def unique_jewel_names(jewel_limits, reference, default, local=None):
+    """Map canonical English Words.Text from UniqueJewelLimits to localized display names."""
+    wanted = {}
+    for row in jewel_limits:
+        if (idx := row.get("JewelName")) is None:
+            continue
+        word = reference[idx]
+        if word["Text"].strip():
+            wanted[word["HASH32"]] = word["Text"]
+    if not wanted:
+        return {}
+    if local is None:
+        return {
+            wanted[r["HASH32"]]: strip_markup(r["Text2"] or r["Text"])
+            for r in reference
+            if r["HASH32"] in wanted
+        }
+    ref_text = {r["HASH32"]: r["Text"] for r in reference}
+    default_text = {r["HASH32"]: r["Text"] for r in default}
+    result = {}
+    for identity, _original, value in pair(reference, default, local, "HASH32", "Text2"):
+        if (canonical := wanted.get(identity)) and default_text.get(identity) == ref_text.get(identity):
+            result[canonical] = value
+    return result
+
+
 def compile_locales(root, tables, out, origins):
     locales = {
         lang: json.loads((out / f"locale-{lang}.json").read_bytes()) for lang in ("en", "zh-CN", "zh-TW")
@@ -330,6 +397,8 @@ def compile_locales(root, tables, out, origins):
     for table_id in ("BaseItemTypes", "ActiveSkills", "PassiveSkills", "Ascendancy"):
         field, section = LABELS[table_id]
         en[section] = {r["Id"]: r[field] for r in tables[table_id] if r["Id"] and r[field]}
+    if en_jewels := unique_jewel_names(tables["UniqueJewelLimits"], tables["Words"], tables["Words"]):
+        en["unique_jewel_names"] = en_jewels
     layout = document("layout")
     catalog = json.loads((out / "ui-catalog.json").read_bytes())
     game = json.loads((out / "game-pack.json").read_bytes())
@@ -354,9 +423,13 @@ def compile_locales(root, tables, out, origins):
 
         for name, (field, section) in LABELS.items():
             key = "HASH32" if name == "Words" else "Id"
-            fields = (key, field)
+            fields = ("HASH32", "Text", field) if name == "Words" else (key, field)
             local = rows(name, fields, subdir + "/")
             originals = tables[name] if realm == "international" else rows(name, fields)
+            if name == "Words" and (
+                jewels := unique_jewel_names(tables["UniqueJewelLimits"], tables["Words"], originals, local)
+            ):
+                loc["unique_jewel_names"] = jewels
             dest = display.get(section, loc.get(section))
             for identity, original, text in pair(tables[name], originals, local, key, field):
                 if section == "rare_words":

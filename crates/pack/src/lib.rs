@@ -7,14 +7,14 @@ pub use ui_catalog::UiCatalog;
 
 use pobr_data_model::pack::{
     CsdBranch, CsdRecord, GamePack, JewelLimit, ModRecord, ModStatRange, PACK_SCHEMA_VERSION,
-    PackMeta, SkillStatSetRecord, StatRecord,
+    PackMeta, SkillStatSetRecord, StatRecord, UniqueModAffinity,
 };
 use pobr_data_model::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 #[derive(Deserialize)]
@@ -213,6 +213,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
 
     let mut mod_ids_by_row = BTreeMap::new();
     let mut mods = Vec::new();
+    let mut unique_mod_candidates = Vec::new();
     for row in facts.table::<ModRow>("Mods")?.rows {
         let v = row.values;
         // Player versions of stolen modifiers have their own rolls. Skip scripted and aura effects.
@@ -254,6 +255,29 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
                         }
                     }
                 }
+            }
+        }
+        if v.domain == 1 && v.generation_type == 3 && !is_base_implicit {
+            let mut stat_ranges = Vec::new();
+            for (stat_fk, min_opt, max_opt) in rolls {
+                let Some(fk) = stat_fk else {
+                    continue;
+                };
+                let (stat_id, _) = stat_by_row.get(&fk).ok_or_else(|| {
+                    format!(
+                        "Mod {} references unknown Stat row {fk}",
+                        v.id.as_deref().unwrap_or("<unnamed>")
+                    )
+                })?;
+                let min = min_opt.unwrap_or(0);
+                let max = max_opt.unwrap_or(min);
+                stat_ranges.push((stat_id.clone(), min.min(max), min.max(max)));
+            }
+            if !stat_ranges.is_empty() {
+                unique_mod_candidates.push(UniqueModAffinity {
+                    stats: stat_ranges,
+                    tags: mask,
+                });
             }
         }
         if !is_item_affix
@@ -572,6 +596,19 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
     affinities
         .modifiers
         .retain(|_, groups| groups.iter().flatten().any(|b| b[1] != 0));
+    let ambiguous_unique: BTreeSet<&str> = affinities
+        .modifiers
+        .iter()
+        .filter_map(|(id, groups)| groups[1].filter(|[lo, hi]| lo != hi).map(|_| id.as_str()))
+        .collect();
+    unique_mod_candidates.retain(|m| {
+        m.stats
+            .iter()
+            .any(|(id, _, _)| ambiguous_unique.contains(id.as_str()))
+    });
+    unique_mod_candidates.sort();
+    unique_mod_candidates.dedup();
+    affinities.unique_mods = unique_mod_candidates;
     let legacies = compile_grants(
         facts.table::<UniqueMagesLegacyRow>("UniqueMagesLegacy")?,
         facts.table::<AffinityRow>("Affinities")?,

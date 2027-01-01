@@ -36,6 +36,10 @@ pub struct LocalePack {
     /// keyed by relative stem (e.g. `"abyssal_pact"` or `"ball_lightning/statset_1"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub specific_skill_csd: BTreeMap<String, Vec<CsdRecord>>,
+    /// Localized display names for unique jewels referenced by `UniqueJewelLimits`,
+    /// keyed by canonical English `Words.Text`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unique_jewel_names: BTreeMap<String, String>,
 }
 
 impl LocalePack {
@@ -55,6 +59,10 @@ impl LocalePack {
         matches!(m.realm.as_str(), "international" | "china")
             .ok_or_else(|| format!("unsupported locale-pack meta.realm '{}'", m.realm))?;
         is_valid_sha256_hex(&m.facts_sha256).ok_or("invalid locale-pack meta.facts_sha256")?;
+        pack.unique_jewel_names
+            .iter()
+            .all(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty())
+            .ok_or("invalid locale-pack unique_jewel_names entry")?;
         Ok(pack)
     }
 
