@@ -346,12 +346,27 @@ pub struct Affinity {
     pub stats: Vec<(String, i32)>,
 }
 
+/// Compact unique-item (`domain == 1 && generation_type == 3`, excluding base implicits)
+/// modifier signature for disambiguating stats whose coarse `Affinities.modifiers[stat][1]`
+/// intersection and union differ.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct UniqueModAffinity {
+    /// Ordered `(stat_id, min, max)` slots from the native `Mods` row.
+    pub stats: Vec<(String, i32, i32)>,
+    /// Native `Mods.ImplicitTags` bitmask projected through `AffinityTypes`.
+    pub tags: u32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Affinities {
     pub tags: BTreeMap<String, u32>,
     /// Possible modifier tags by stat on non-unique and unique items, as intersection/union.
     pub modifiers: BTreeMap<String, [Option<[u32; 2]>; 2]>,
     pub choices: BTreeMap<String, BTreeMap<u16, Affinity>>,
+    /// Disambiguation signatures for unique-item explicit mods touching stats whose
+    /// `modifiers[stat][1]` intersection and union differ.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unique_mods: Vec<UniqueModAffinity>,
 }
 
 /// Inherent item-granted skill linkage compiled from `ItemInherentSkills`.
@@ -544,6 +559,24 @@ impl GamePack {
                     && rule.group.as_deref().is_none_or(|g| !g.is_empty())
             })
             .ok_or("invalid jewel_limits entry")?;
+        let valid_affinity_mask = pack.affinities.tags.values().fold(0u32, |a, &b| a | b);
+        pack.affinities
+            .unique_mods
+            .iter()
+            .all(|m| {
+                !m.stats.is_empty()
+                    && m.stats.iter().all(|(id, min, max)| {
+                        !id.is_empty()
+                            && id == id.trim()
+                            && pack
+                                .stats
+                                .binary_search_by(|s| s.id.as_str().cmp(id.as_str()))
+                                .is_ok()
+                            && min <= max
+                    })
+                    && (m.tags & !valid_affinity_mask) == 0
+            })
+            .ok_or("invalid affinities.unique_mods entry")?;
         Ok(pack)
     }
 

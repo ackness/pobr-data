@@ -3,8 +3,10 @@
 import io
 import json
 import struct
+import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 from pobr_data.bundle import LOCALE_GROUPS, LOCALES, identity, verify
@@ -17,8 +19,11 @@ from pobr_data.locale import (
     localize_selections,
     name_only,
     pair,
+    supplement,
     template,
     templates,
+    unique_jewel_names,
+    unstyle,
 )
 from pobr_data.native import descriptions, table
 from pobr_data.sources import SPECIFIC_SKILL_PREFIX, check, digest, document, validate_locks
@@ -101,6 +106,194 @@ class Inputs(unittest.TestCase):
         self.assertFalse(match(dict(en, Name="Gem"), cn))
         with self.assertRaises(ValueError):
             match(en, dict(cn, Id="B"))
+
+    def test_unstyle_handles_multiple_rgb_spans_without_greedy_corruption(self):
+        self.assertEqual(
+            unstyle("附加 <rgb(224,130,86)>{{{0}}} - <rgb(224,130,86)>{{{1}}} [Physical|物理]伤害"),
+            "附加 {0} - {1} [Physical|物理]伤害",
+        )
+        self.assertEqual(
+            unstyle("充能上限提高 <rgb(224,130,86)>{{{0}%}}"),
+            "充能上限提高 {0}%",
+        )
+        self.assertEqual(unstyle("<rgb(1, 2, 3)>{普通}"), "普通")
+        self.assertEqual(unstyle("<rgb(1,2,3)>{{外 <rgb(4,5,6)>{内} {0}}}"), "外 内 {0}")
+
+    def test_supplement_merges_distinct_cn_variants_without_shifting_display_templates(self):
+        intl_csd = (
+            "description\n"
+            "1 unique_local_flask_uses_no_charges\n"
+            '1\n# "Uses no Charges"\n'
+            'lang "Simplified Chinese"\n'
+            '1\n# "使用时无需能量球"\n'
+            "description\n"
+            "1 local_max_charges_+%\n"
+            '2\n1|# "{0}% increased maximum Charges"\n#|-1 "{0}% reduced maximum Charges" negate 1\n'
+            'lang "Simplified Chinese"\n'
+            '2\n1|# "能量球上限提高 {0}%"\n#|-1 "能量球上限降低 {0}%" negate 1\n'
+            "description\n"
+            "2 local_min local_max\n"
+            '1\n# # "Adds {0} to {1} Physical Damage"\n'
+            'lang "Simplified Chinese"\n'
+            '1\n# # "附加 {0} - {1} [Physical|物理]伤害"\n'
+            "description\n"
+            "1 map_life\n"
+            '1\n1|# "{0}% more Monster Life"\n'
+            'lang "Simplified Chinese"\n'
+            '1\n1|# "怪物生命总增 {0}%"\n'
+            "description\n"
+            "1 missing_sc_stat\n"
+            '1\n1|# "{0:+d}% Chance to Pierce"\n'
+        )
+        cn_csd = (
+            "description\n"
+            "1 unique_local_flask_uses_no_charges\n"
+            '1\n# "Uses no Charges"\n'
+            'lang "Simplified Chinese"\n'
+            '1\n# "使用时无需充能"\n'
+            "description\n"
+            "1 local_max_charges_+%\n"
+            '2\n1|# "{0}% increased maximum Charges"\n#|-1 "{0}% reduced maximum Charges" negate 1\n'
+            'lang "Simplified Chinese"\n'
+            "3\n"
+            '63|# "充能上限提高 <rgb(224,130,86)>{{{0}%}}"\n'
+            '1|# "充能上限提高 {0}%"\n'
+            '#|-1 "充能上限降低 {0}%" negate 1\n'
+            "description\n"
+            "2 local_min local_max\n"
+            '1\n# # "Adds {0} to {1} Physical Damage"\n'
+            'lang "Simplified Chinese"\n'
+            "2\n"
+            '34|51 58|86 "附加 <rgb(224,130,86)>{{{0}}} - <rgb(224,130,86)>{{{1}}} [Physical|物理]伤害"\n'
+            '# # "附加 {0} - {1} [Physical|物理]伤害"\n'
+            "description\n"
+            "1 map_life\n"
+            '1\n1|# "{0}% more Monster Life"\n'
+            'lang "Simplified Chinese"\n'
+            '1\n1|# "■ 怪物生命总增 {0}%"\n'
+            "description\n"
+            "1 missing_sc_stat\n"
+            '1\n1|# "{0:+d}% Chance to Pierce"\n'
+            'lang "Simplified Chinese"\n'
+            "2\n"
+            '12|18 "<rgb(216,190,134)>{{穿透几率 {0:+d}%}}"\n'
+            '1|# "穿透几率 {0:+d}%"\n'
+        )
+        cn_bytes = cn_csd.encode("utf-16")
+        rel = "Data/StatDescriptions/stat_descriptions.csd"
+        pin = {rel: {"bytes": len(cn_bytes), "sha256": digest(cn_bytes)}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "china" / rel
+            target.parent.mkdir(parents=True)
+            target.write_bytes(cn_bytes)
+
+            files_no_merge = {rel: descriptions(intl_csd.encode("utf-16"), (None, "Simplified Chinese"))}
+            files_merged = {rel: descriptions(intl_csd.encode("utf-16"), (None, "Simplified Chinese"))}
+            with patch("pobr_data.locale.document", return_value=pin):
+                supplement(files_no_merge, root)
+                supplement(files_merged, root, merge_variants=True)
+
+        by_id = lambda doc: {
+            tuple(r["ids"]): [
+                (b["condition_tokens_raw"], b["template_raw"])
+                for g in r["groups"]
+                if g["declared_language"] == "Simplified Chinese"
+                for b in g["branches"]
+            ]
+            for r in doc[rel]["records"]
+        }
+        no_merge = by_id(files_no_merge)
+        merged = by_id(files_merged)
+
+        # Absent SC group is filled and tier-color duplicate collapsed in both modes.
+        self.assertEqual(no_merge[("missing_sc_stat",)], [(["1|#"], "穿透几率 {0:+d}%")])
+        self.assertEqual(merged[("missing_sc_stat",)], [(["1|#"], "穿透几率 {0:+d}%")])
+        # Non-merge mode leaves existing SC groups untouched (display-only skill CSDs).
+        self.assertEqual(no_merge[("unique_local_flask_uses_no_charges",)], [(["#"], "使用时无需能量球")])
+        # Merge mode preserves intl branch first and appends distinct clean CN branches only.
+        self.assertEqual(
+            merged[("unique_local_flask_uses_no_charges",)],
+            [(["#"], "使用时无需能量球"), (["#"], "使用时无需充能")],
+        )
+        self.assertEqual(
+            merged[("local_max_charges_+%",)],
+            [
+                (["1|#"], "能量球上限提高 {0}%"),
+                (["#|-1"], "能量球上限降低 {0}%"),
+                (["1|#"], "充能上限提高 {0}%"),
+                (["#|-1"], "充能上限降低 {0}%"),
+            ],
+        )
+        # Tier-color-only duplicate and map-danger marker lines are not appended.
+        self.assertEqual(
+            merged[("local_min", "local_max")],
+            [(["#", "#"], "附加 {0} - {1} [Physical|物理]伤害")],
+        )
+        self.assertEqual(merged[("map_life",)], [(["1|#"], "怪物生命总增 {0}%")])
+
+        # Display templates and entries remain identical after merging CN variants.
+        def compiled(files, lang):
+            return [
+                {
+                    "ids": r["ids"],
+                    "branches": [
+                        {"conditions": b["condition_tokens_raw"], "template": b["template_raw"]}
+                        for b in g["branches"]
+                    ],
+                }
+                for r in files[rel]["records"]
+                for g in r["groups"]
+                if g["declared_language"] == lang
+            ]
+
+        orig_a, orig_b = description_origins(files_no_merge), description_origins(files_merged)
+        self.assertEqual(orig_a, orig_b)
+        e_a, e_b = {}, {}
+        t_a = templates(
+            display_rows(compiled(files_no_merge, None), orig_a[None]),
+            display_rows(compiled(files_no_merge, "Simplified Chinese"), orig_a["Simplified Chinese"]),
+            e_a,
+        )
+        t_b = templates(
+            display_rows(compiled(files_merged, None), orig_b[None]),
+            display_rows(compiled(files_merged, "Simplified Chinese"), orig_b["Simplified Chinese"]),
+            e_b,
+        )
+        self.assertEqual(t_a, t_b)
+        self.assertEqual(e_a, e_b)
+        self.assertEqual(e_b["Uses no Charges"], "使用时无需能量球")
+
+    def test_unique_jewel_names_pairs_by_hash32_and_english_identity(self):
+        ref = [
+            {"HASH32": 100, "Text": "Grand Spectrum", "Text2": "Grand Spectrum"},
+            {"HASH32": 200, "Text": "Controlled Metamorphosis", "Text2": "Controlled Metamorphosis"},
+            {"HASH32": 300, "Text": "Other Word", "Text2": "Other Word"},
+        ]
+        cn_def = [dict(r) for r in ref]
+        cn_loc = [
+            {"HASH32": 100, "Text": "Grand Spectrum", "Text2": "聚光之石"},
+            {"HASH32": 200, "Text": "Controlled Metamorphosis", "Text2": "可控变形 ‹1.6D›"},
+            {"HASH32": 300, "Text": "Other Word", "Text2": "其他词"},
+        ]
+        limits = [{"JewelName": 0, "Limit": 3}, {"JewelName": 1, "Limit": 1}]
+        self.assertEqual(
+            unique_jewel_names(limits, ref, ref),
+            {"Grand Spectrum": "Grand Spectrum", "Controlled Metamorphosis": "Controlled Metamorphosis"},
+        )
+        self.assertEqual(
+            unique_jewel_names(limits, ref, cn_def, cn_loc),
+            {"Grand Spectrum": "聚光之石", "Controlled Metamorphosis": "可控变形"},
+        )
+        # Same-patch English Text mismatch skips that entry fail-closed.
+        drifted = [dict(cn_def[0], Text="Renamed"), cn_def[1], cn_def[2]]
+        self.assertEqual(
+            unique_jewel_names(limits, ref, drifted, cn_loc),
+            {"Controlled Metamorphosis": "可控变形"},
+        )
+        # HASH32 mismatch raises ValueError.
+        with self.assertRaises(ValueError):
+            unique_jewel_names(limits, ref, cn_def, [dict(cn_loc[0], HASH32=999), cn_loc[1], cn_loc[2]])
 
     def test_saved_affinity_names_only_extend_decoding(self):
         def row(*names):
@@ -282,6 +475,8 @@ class Inputs(unittest.TestCase):
             *,
             skill_override=None,
             specific_override=None,
+            jewel_name_langs=(),
+            jewel_name_override=None,
             mods=None,
             skill_sets=None,
             passives=None,
@@ -292,6 +487,7 @@ class Inputs(unittest.TestCase):
             extra_constants=None,
             item_granted_skills=None,
             jewel_limits=None,
+            unique_mods=None,
             display_entries=None,
             trade_catalog=trade_doc,
         ):
@@ -323,9 +519,17 @@ class Inputs(unittest.TestCase):
                 "Diluted Liquid Ire": "稀释的液化愤怒",
                 "Potent Liquid Contempt": "强效的液化轻蔑",
             }
+            affinities_doc = {"tags": {"cold": 2, "resistance": 4}, "choices": {"a": {"1": {}}}}
+            if unique_mods is None:
+                affinities_doc["unique_mods"] = [
+                    {"stats": [["base_cold_damage_resistance_%", 20, 30]], "tags": 6}
+                ]
+            elif unique_mods is not False:
+                affinities_doc["unique_mods"] = unique_mods
             game_doc = {
                 "meta": meta,
-                "affinities": {"choices": {"a": {"1": {}}}},
+                "stats": [{"id": "base_cold_damage_resistance_%"}],
+                "affinities": affinities_doc,
                 "mods": [{"id": "IncursionArm3", "affinity_tags": 2}] if mods is None else mods,
                 "skill_sets": (
                     [
@@ -421,6 +625,15 @@ class Inputs(unittest.TestCase):
                                 ]
                             }
                         )
+                    if lang in jewel_name_langs:
+                        default_jewel_names = {
+                            "en": {"Grand Spectrum": "Grand Spectrum"},
+                            "zh-CN": {"Grand Spectrum": "聚光之石"},
+                            "zh-TW": {"Grand Spectrum": "巨光譜"},
+                        }[lang]
+                        loc["unique_jewel_names"] = (
+                            jewel_name_override(lang) if jewel_name_override else default_jewel_names
+                        )
                     z.writestr(f"locale-{lang}.json", json.dumps(loc))
                     if lang != "en":
                         entries = default_entries if display_entries is None else display_entries
@@ -433,19 +646,44 @@ class Inputs(unittest.TestCase):
         self.assertEqual(verify(archive([])), meta)
         self.assertEqual(verify(archive(LOCALES)), meta)
         self.assertEqual(verify(archive(LOCALES, LOCALES)), meta)
-        self.assertEqual(verify(archive(LOCALES, LOCALES, LOCALES), current=True), meta)
+        self.assertEqual(verify(archive(LOCALES, LOCALES, LOCALES)), meta)
+        self.assertEqual(
+            verify(archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES), current=True), meta
+        )
         with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive([]), current=True)
         with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive(LOCALES), current=True)
         with self.assertRaisesRegex(ValueError, "specific"):
             verify(archive(LOCALES, LOCALES), current=True)
+        with self.assertRaisesRegex(ValueError, "unique jewel names"):
+            verify(archive(LOCALES, LOCALES, LOCALES), current=True)
+        with self.assertRaisesRegex(ValueError, "unique jewel names"):
+            verify(archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=["en"]))
         with self.assertRaisesRegex(ValueError, "locale"):
             verify(archive(["zh-TW"]))
         with self.assertRaisesRegex(ValueError, "skill"):
             verify(archive(LOCALES, ["en"]))
         with self.assertRaisesRegex(ValueError, "specific"):
             verify(archive(LOCALES, LOCALES, ["en"]))
+        for bad_jewels in (
+            lambda _lang: {},
+            lambda _lang: {"Unknown Jewel": "未知"},
+            lambda _lang: {"Grand Spectrum": "  "},
+            lambda _lang: {"Grand Spectrum": " 聚光之石 "},
+            lambda lang: {} if lang == "en" else {"Grand Spectrum": "聚光之石"},
+        ):
+            with self.assertRaisesRegex(ValueError, "unique jewel names"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        jewel_name_override=bad_jewels,
+                    ),
+                    current=True,
+                )
         for bad in (
             lambda _lang: [],
             lambda lang: [{"ids": ["s"], "lang": LOCALE_GROUPS[lang], "branches": []}],
@@ -525,11 +763,38 @@ class Inputs(unittest.TestCase):
                     extra_constants=False,
                     item_granted_skills=False,
                     jewel_limits=False,
+                    unique_mods=False,
                     trade_catalog=None,
                 )
             ),
             meta,
         )
+        with self.assertRaisesRegex(ValueError, "unique_mods"):
+            verify(
+                archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, unique_mods=False),
+                current=True,
+            )
+        for bad_unique_mods in (
+            [],
+            [{"stats": [], "tags": 2}],
+            [{"stats": [["   ", 1, 2]], "tags": 2}],
+            [{"stats": [[" base_cold_damage_resistance_%", 1, 2]], "tags": 2}],
+            [{"stats": [["not-a-stat", 1, 2]], "tags": 2}],
+            [{"stats": [["base_cold_damage_resistance_%", 10, 5]], "tags": 2}],
+            [{"stats": [["base_cold_damage_resistance_%", 1, 2]], "tags": 8}],
+            [{"stats": [["base_cold_damage_resistance_%", True, 2]], "tags": 2}],
+        ):
+            with self.assertRaisesRegex(ValueError, "unique_mods"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        unique_mods=bad_unique_mods,
+                    ),
+                    current=True,
+                )
         with self.assertRaisesRegex(ValueError, "gem_families"):
             verify(
                 archive(
@@ -572,9 +837,15 @@ class Inputs(unittest.TestCase):
                 current=True,
             )
         with self.assertRaisesRegex(ValueError, "trade catalog"):
-            verify(archive(LOCALES, LOCALES, LOCALES, trade_catalog=None), current=True)
+            verify(
+                archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, trade_catalog=None),
+                current=True,
+            )
         with self.assertRaisesRegex(ValueError, "trade catalog"):
-            verify(archive(LOCALES, LOCALES, LOCALES, trade_catalog={}), current=True)
+            verify(
+                archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, trade_catalog={}),
+                current=True,
+            )
         for bad_mods in (
             [],
             [{"id": "Legacy"}],

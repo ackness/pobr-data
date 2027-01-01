@@ -339,6 +339,72 @@ def _valid_jewel_limits(mapping, *, required):
     return not required or (bool(mapping) and saw_historic)
 
 
+def _valid_unique_mod_affinities(affinities, valid_stats, *, required):
+    if not isinstance(affinities, dict):
+        return False
+    if "unique_mods" not in affinities:
+        return not required
+    entries = affinities["unique_mods"]
+    if not isinstance(entries, list):
+        return False
+    tags_map = affinities.get("tags")
+    valid_mask = 0
+    if isinstance(tags_map, dict):
+        for mask in tags_map.values():
+            if isinstance(mask, int) and not isinstance(mask, bool) and mask >= 0:
+                valid_mask |= mask
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return False
+        stats = entry.get("stats")
+        tags = entry.get("tags")
+        if (
+            not isinstance(stats, list)
+            or not stats
+            or not isinstance(tags, int)
+            or isinstance(tags, bool)
+            or tags < 0
+            or tags > 0xFFFF_FFFF
+            or (tags & ~valid_mask) != 0
+        ):
+            return False
+        for item in stats:
+            if (
+                not isinstance(item, list)
+                or len(item) != 3
+                or not isinstance(item[0], str)
+                or not item[0].strip()
+                or item[0] != item[0].strip()
+                or item[0] not in valid_stats
+                or not isinstance(item[1], int)
+                or isinstance(item[1], bool)
+                or not isinstance(item[2], int)
+                or isinstance(item[2], bool)
+                or not -(2**31) <= item[1] <= item[2] < 2**31
+            ):
+                return False
+    return not required or bool(entries)
+
+
+def _valid_unique_jewel_names(mapping, expected_keys, *, exact):
+    if not isinstance(mapping, dict) or not mapping:
+        return False
+    for key, val in mapping.items():
+        if (
+            not isinstance(key, str)
+            or not key.strip()
+            or not isinstance(val, str)
+            or not val.strip()
+            or val != val.strip()
+        ):
+            return False
+    if expected_keys:
+        if exact:
+            return set(mapping) == expected_keys
+        return set(mapping) <= expected_keys
+    return True
+
+
 def verify(archive, *, current=False):
     release = validate_locks()
     with zipfile.ZipFile(archive) as z:
@@ -403,6 +469,18 @@ def verify(archive, *, current=False):
             raise ValueError("invalid or missing item_granted_skills")
         if not _valid_jewel_limits(game.get("jewel_limits"), required=current):
             raise ValueError("invalid or missing jewel_limits")
+        valid_stats = {
+            s["id"]
+            for s in game.get("stats", [])
+            if isinstance(s, dict) and isinstance(s.get("id"), str) and s["id"]
+        }
+        if not _valid_unique_mod_affinities(game.get("affinities"), valid_stats, required=current):
+            raise ValueError("invalid or missing unique_mods affinity metadata")
+        jewel_name_keys = {
+            k
+            for k, v in (game.get("jewel_limits") or {}).items()
+            if isinstance(v, dict) and not v.get("group")
+        }
         catalog = read("ui-catalog.json")
         if catalog["meta"] != dict(meta, schema_version=1):
             raise ValueError("catalog does not match the game")
@@ -425,6 +503,7 @@ def verify(archive, *, current=False):
         help_locales = 0
         skill_csd_locales = 0
         specific_skill_csd_locales = 0
+        unique_jewel_name_locales = 0
         for lang in LOCALES:
             loc = read(f"locale-{lang}.json")
             if (
@@ -447,6 +526,12 @@ def verify(archive, *, current=False):
                 if not _valid_specific_skill_csd(loc["specific_skill_csd"], LOCALE_GROUPS[lang]):
                     raise ValueError(f"invalid specific skill descriptions in locale {lang}")
                 specific_skill_csd_locales += 1
+            if "unique_jewel_names" in loc:
+                if not _valid_unique_jewel_names(
+                    loc["unique_jewel_names"], jewel_name_keys, exact=lang == "en"
+                ):
+                    raise ValueError(f"invalid unique jewel names in locale {lang}")
+                unique_jewel_name_locales += 1
             if lang != "en":
                 display = read(f"display-{lang}.json")
                 if not all(display.values()) or any(
@@ -466,6 +551,8 @@ def verify(archive, *, current=False):
             raise ValueError("missing skill descriptions in one or more locales")
         if (current or specific_skill_csd_locales) and specific_skill_csd_locales != len(LOCALES):
             raise ValueError("missing specific skill descriptions in one or more locales")
+        if (current or unique_jewel_name_locales) and unique_jewel_name_locales != len(LOCALES):
+            raise ValueError("missing unique jewel names in one or more locales")
         if not read("socketables.json")["items"] or not read("craft-mods.json")["pools"]:
             raise ValueError("missing crafting data")
         if "trade-catalog.json" in names:
@@ -488,7 +575,7 @@ def build(root, dest):
         out = staging / "runtime"
         tables, source, skill_files, specific_skill_files = project(root)
         files = source["tables"]["Descriptions"]["files"]
-        supplement(files, root)
+        supplement(files, root, merge_variants=True)
         supplement(skill_files, root)
         supplement(specific_skill_files, root)
         origins = description_origins(files)

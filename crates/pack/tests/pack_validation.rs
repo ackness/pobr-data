@@ -1143,3 +1143,129 @@ fn projects_support_families_unlock_constraints_base_metadata_item_skills_and_je
         &["invalid jewel limit 0", "Grand Spectrum"],
     );
 }
+
+#[test]
+fn projects_and_validates_unique_mod_affinities_and_locale_unique_jewel_names() {
+    let constants = game_constants();
+    let stats = r#"{"rows":[
+        {"_row":0,"values":{"Id":"base_cold_damage_resistance_%","IsLocal":false}},
+        {"_row":1,"values":{"Id":"base_cannot_be_chilled","IsLocal":false}},
+        {"_row":2,"values":{"Id":"base_maximum_life","IsLocal":false}},
+        {"_row":3,"values":{"Id":"mark_effect_+%","IsLocal":false}}
+    ]}"#;
+    let tags = r#"{"rows":[
+        {"_row":0,"values":{"Id":"cold"}},
+        {"_row":1,"values":{"Id":"resistance"}},
+        {"_row":2,"values":{"Id":"life"}}
+    ]}"#;
+    let affinity_types = r#"{"rows":[
+        {"_row":0,"values":{"Tag":0}},
+        {"_row":1,"values":{"Tag":1}},
+        {"_row":2,"values":{"Tag":2}}
+    ]}"#;
+    let mods = r#"{"rows":[
+        {"_row":0,"values":{"Id":"UniqueColdRes1","Domain":1,"GenerationType":3,"Level":1,"Stat1":0,"Stat1Min":20,"Stat1Max":30,"ImplicitTags":[0,1]}},
+        {"_row":1,"values":{"Id":"UniqueColdResDup","Domain":1,"GenerationType":3,"Level":1,"Stat1":0,"Stat1Min":20,"Stat1Max":30,"ImplicitTags":[0,1]}},
+        {"_row":2,"values":{"Id":"UniqueByrnabasCold","Domain":1,"GenerationType":3,"Level":1,"Stat1":0,"Stat1Min":30,"Stat1Max":40,"Stat2":1,"Stat2Min":1,"Stat2Max":1,"ImplicitTags":[]}},
+        {"_row":3,"values":{"Id":"UniqueLifeUnambiguous","Domain":1,"GenerationType":3,"Level":1,"Stat1":2,"Stat1Min":50,"Stat1Max":80,"ImplicitTags":[2]}},
+        {"_row":4,"values":{"Id":"RingImplicitColdRes","Domain":1,"GenerationType":3,"Level":1,"Stat1":0,"Stat1Min":20,"Stat1Max":30,"ImplicitTags":[0,1]}},
+        {"_row":5,"values":{"Id":"BodyImplicitMark","Domain":1,"GenerationType":3,"Level":1,"Stat1":3,"Stat1Min":15,"Stat1Max":20,"ImplicitTags":[]}},
+        {"_row":6,"values":{"Id":"TalismanImplicitMark","Domain":1,"GenerationType":3,"Level":1,"Stat1":3,"Stat1Min":10,"Stat1Max":20,"ImplicitTags":[2]}}
+    ]}"#;
+    let bases = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Metadata/Items/Rings/Ring1","Name":"Ring","ItemClass":0,"DropLevel":1,"Implicit_Mods":[4]}},
+        {"_row":1,"values":{"Id":"Metadata/Items/Armours/Body1","Name":"Body","ItemClass":0,"DropLevel":1,"Implicit_Mods":[5,6]}}
+    ]}"#;
+    let raw = inputs(&[
+        ("GameConstants", &constants),
+        ("Stats", stats),
+        ("Tags", tags),
+        ("AffinityTypes", affinity_types),
+        ("Mods", mods),
+        ("BaseItemTypes", bases),
+    ]);
+    let (pack, locales, _) = pobr_pack::compile(&raw).unwrap();
+
+    // Base implicits stay in pack.mods; unique explicit rows do not bloat pack.mods.
+    assert!(pack.native_mod("RingImplicitColdRes").is_some());
+    assert!(pack.native_mod("UniqueColdRes1").is_none());
+    assert!(pack.native_mod("UniqueByrnabasCold").is_none());
+
+    // Only deduplicated unique explicit rows touching ambiguous unique stats appear in unique_mods.
+    assert_eq!(
+        pack.affinities.unique_mods,
+        vec![
+            pobr_data_model::pack::UniqueModAffinity {
+                stats: vec![("base_cold_damage_resistance_%".into(), 20, 30)],
+                tags: 3,
+            },
+            pobr_data_model::pack::UniqueModAffinity {
+                stats: vec![
+                    ("base_cold_damage_resistance_%".into(), 30, 40),
+                    ("base_cannot_be_chilled".into(), 1, 1),
+                ],
+                tags: 0,
+            },
+        ]
+    );
+
+    // Round-trip through GamePack::from_json_slice and legacy schema-18 compatibility.
+    let parsed =
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&pack).unwrap()).unwrap();
+    assert_eq!(parsed.affinities.unique_mods, pack.affinities.unique_mods);
+
+    let mut legacy = serde_json::to_value(&pack).unwrap();
+    legacy["affinities"]
+        .as_object_mut()
+        .unwrap()
+        .remove("unique_mods");
+    let legacy_pack =
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(legacy_pack.affinities.unique_mods.is_empty());
+
+    // Fail-closed validation for invalid unique_mods entries.
+    for bad in [
+        json!([{"stats": [], "tags": 0}]),
+        json!([{"stats": [["", 1, 2]], "tags": 0}]),
+        json!([{"stats": [["   ", 1, 2]], "tags": 0}]),
+        json!([{"stats": [[" base_cold_damage_resistance_%", 1, 2]], "tags": 0}]),
+        json!([{"stats": [["not-a-stat", 1, 2]], "tags": 0}]),
+        json!([{"stats": [["base_cold_damage_resistance_%", 40, 30]], "tags": 0}]),
+        json!([{"stats": [["base_cold_damage_resistance_%", 10, 20]], "tags": 16}]),
+    ] {
+        let mut mutated = serde_json::to_value(&pack).unwrap();
+        mutated["affinities"]["unique_mods"] = bad;
+        let err =
+            pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&mutated).unwrap())
+                .unwrap_err();
+        assert!(err.contains("affinities.unique_mods"), "{err}");
+    }
+
+    // LocalePack unique_jewel_names round-trip, legacy omission, and fail-closed rejection.
+    let mut loc = locales
+        .into_iter()
+        .find(|l| l.meta.lang == "zh-CN")
+        .unwrap();
+    let legacy_loc_json = serde_json::to_string(&loc).unwrap();
+    assert!(!legacy_loc_json.contains("unique_jewel_names"));
+    assert!(
+        pobr_data_model::LocalePack::from_json_slice(legacy_loc_json.as_bytes())
+            .unwrap()
+            .unique_jewel_names
+            .is_empty()
+    );
+    loc.unique_jewel_names
+        .insert("Grand Spectrum".into(), "聚光之石".into());
+    let parsed_loc =
+        pobr_data_model::LocalePack::from_json_slice(&serde_json::to_vec(&loc).unwrap()).unwrap();
+    assert_eq!(parsed_loc.unique_jewel_names["Grand Spectrum"], "聚光之石");
+
+    for (k, v) in [("", "聚光之石"), ("Grand Spectrum", "   ")] {
+        let mut bad_loc = loc.clone();
+        bad_loc.unique_jewel_names.insert(k.into(), v.into());
+        let err =
+            pobr_data_model::LocalePack::from_json_slice(&serde_json::to_vec(&bad_loc).unwrap())
+                .unwrap_err();
+        assert!(err.contains("unique_jewel_names"), "{err}");
+    }
+}
