@@ -1530,6 +1530,13 @@ fn charm_utility_buffs_tactician_auras_and_player_buff_templates_compile_and_fai
     }
     {
         let mut bad = serde_json::to_value(&pack).unwrap();
+        bad["skill_sets"][0]["is_support"] = json!(true);
+        let err = pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err();
+        assert!(err.contains("tactician_buff"), "{err}");
+    }
+    {
+        let mut bad = serde_json::to_value(&pack).unwrap();
         bad["skill_sets"][0]["tactician_buff"] = json!("MissingTemplate");
         let err = pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(&bad).unwrap())
             .unwrap_err();

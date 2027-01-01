@@ -9,7 +9,13 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from pobr_data.bundle import LOCALE_GROUPS, LOCALES, identity, verify
+from pobr_data.bundle import (
+    LOCALE_GROUPS,
+    LOCALES,
+    REQUIRED_PLAYER_BUFF_TEMPLATES,
+    identity,
+    verify,
+)
 from pobr_data.locale import (
     affinity_bonuses,
     description_origins,
@@ -527,12 +533,16 @@ class Inputs(unittest.TestCase):
                 },
             ]
             default_buff_templates = {
-                "ArchonElemental": {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}},
-                "ArchonFire": {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}},
-                "PlayerTacticianRipwireAura": {
-                    "duration": 0.0,
-                    "stats": {"base_cold_damage_resistance_%": 20},
-                },
+                name: {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}}
+                for name in REQUIRED_PLAYER_BUFF_TEMPLATES
+            }
+            default_buff_templates["WildwoodEmpowermentThawing"] = {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 75},
+            }
+            default_buff_templates["PlayerTacticianRipwireAura"] = {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 20},
             }
             default_entries = {
                 "Liquid Envy": "液化嫉妒",
@@ -796,12 +806,28 @@ class Inputs(unittest.TestCase):
             ),
             meta,
         )
+        base_buff_templates = {
+            **{
+                name: {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}}
+                for name in REQUIRED_PLAYER_BUFF_TEMPLATES
+            },
+            "WildwoodEmpowermentThawing": {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 75},
+            },
+            "PlayerTacticianRipwireAura": {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 20},
+            },
+        }
         with self.assertRaisesRegex(ValueError, "buff_templates"):
             verify(
                 archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, buff_templates={}),
                 current=True,
             )
         for bad_buffs in (
+            {k: v for k, v in base_buff_templates.items() if k != "DeadeyeTailwind"},
+            {k: v for k, v in base_buff_templates.items() if k != "WildwoodEmpowermentThawing"},
             {"ArchonElemental": {"duration": -1.0, "stats": {"base_cold_damage_resistance_%": 25}}},
             {"ArchonElemental": {"duration": 10.0, "stats": {}}},
             {"ArchonElemental": {"duration": 10.0, "stats": {"unknown": 25}}},
@@ -881,6 +907,16 @@ class Inputs(unittest.TestCase):
                 {
                     "effect_id": "SparkPlayer",
                     "is_primary": False,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                    "tactician_buff": "PlayerTacticianRipwireAura",
+                }
+            ],
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": True,
+                    "is_support": True,
                     "alternate_quality_stats": [["base_number_of_projectiles", 150]],
                     "gem_families": ["FreshClip"],
                     "tactician_buff": "PlayerTacticianRipwireAura",
@@ -1038,6 +1074,15 @@ class Inputs(unittest.TestCase):
                 {"Diluted Liquid Ire": "稀释的液化愤怒"},
                 "zh-CN",
             )
+
+    def test_required_player_buff_templates_match_rust_compiler(self):
+        import re
+
+        src = Path("crates/pack/src/domains/buffs.rs").read_text(encoding="utf-8")
+        m = re.search(r"const PLAYER_BUFF_TEMPLATES: &\[&str\] = &\[(.*?)\];", src, re.DOTALL)
+        self.assertIsNotNone(m)
+        rust_ids = tuple(re.findall(r'"([^"]+)"', m.group(1)))
+        self.assertEqual(REQUIRED_PLAYER_BUFF_TEMPLATES, rust_ids)
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()

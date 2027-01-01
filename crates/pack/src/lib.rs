@@ -556,7 +556,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
                 added_skill_types: support_types(&ge.added_active_skill_types)?,
                 added_minion_skill_types: support_types(&ge.added_minion_active_skill_types)?,
                 ignore_minion_types: is_primary && ge.ignore_minion_types,
-                tactician_buff: if is_primary {
+                tactician_buff: if is_primary && !ge.is_support {
                     ge.active_skill
                         .and_then(|as_row| tactician_buffs.get(&as_row).cloned())
                 } else {

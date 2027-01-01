@@ -386,6 +386,43 @@ def _valid_unique_mod_affinities(affinities, valid_stats, *, required):
     return not required or bool(entries)
 
 
+REQUIRED_PLAYER_BUFF_TEMPLATES = (
+    "ArchonElemental",
+    "ArchonFire",
+    "ArchonCold",
+    "ArchonLightning",
+    "ArchonNature",
+    "ArchonUndeath",
+    "ArchonOfChayula",
+    "DeadeyeTailwind",
+    "PetrifiedBlood",
+    "BloodthirstyGladiator",
+    "SkilledGladiator",
+    "GladiatorsProwess",
+    "PuppetMaster",
+    "Executioner",
+    "OverflowingChalice",
+    "DaressosDance",
+    "FearIncarnate",
+    "FearOverwhelming",
+    "BonesBuff",
+    "InstabilityBuff",
+    "DivineStrikes",
+    "DruidicProwess",
+    "DisorderlyConduct",
+    "Bedlam",
+    "Finality",
+    "LeviathanPlate",
+    "RunicBinding",
+    "RunicFury",
+    "PrimalInspiration",
+    "AscendancyBuffHornOnslaught",
+    "AscendancyJadeHulkWarcry",
+    "AscendancyGemlingChargeGenerator",
+    "ReapersTouchKillstreak",
+)
+
+
 def _valid_buff_templates(buff_templates, valid_stats, *, required):
     if buff_templates is None:
         return not required
@@ -422,7 +459,10 @@ def _valid_buff_templates(buff_templates, valid_stats, *, required):
                 or not -(2**31) <= val < 2**31
             ):
                 return False
-    return not required or ("ArchonElemental" in buff_templates and "ArchonFire" in buff_templates)
+    if not required:
+        return True
+    has_wildwood = any(k.startswith("WildwoodEmpowerment") for k in buff_templates)
+    return has_wildwood and all(k in buff_templates for k in REQUIRED_PLAYER_BUFF_TEMPLATES)
 
 
 def _valid_flask_buff_stats(base_items, valid_stats, *, required):
@@ -475,6 +515,7 @@ def _valid_tactician_buffs(skill_sets, buff_templates, *, required):
         buff_id = entry["tactician_buff"]
         if (
             entry.get("is_primary") is not True
+            or entry.get("is_support") is True
             or not isinstance(buff_id, str)
             or not buff_id.strip()
             or buff_id != buff_id.strip()

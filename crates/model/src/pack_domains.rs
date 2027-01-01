@@ -161,7 +161,7 @@ pub struct ItemClassRecord {
 }
 
 /// Base item entry compiled from `BaseItemTypes.json` joined with weapon/armour tables.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaseItemRecord {
     pub id: String,
     pub name: String,

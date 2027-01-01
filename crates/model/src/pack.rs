@@ -561,6 +561,7 @@ impl GamePack {
             .all(|s| {
                 s.tactician_buff.as_deref().is_none_or(|id| {
                     s.is_primary
+                        && !s.is_support
                         && !id.is_empty()
                         && id == id.trim()
                         && pack.buff_templates.contains_key(id)

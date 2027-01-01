@@ -31,7 +31,7 @@ struct TacticianTotemBuffRow {
     buff_template: usize,
 }
 
-/// Official PoE2 player buff templates with clean native stat grants.
+/// Official live PoE2 player buff templates with clean native stat grants.
 const PLAYER_BUFF_TEMPLATES: &[&str] = &[
     // Archons
     "ArchonElemental",
@@ -41,8 +41,9 @@ const PLAYER_BUFF_TEMPLATES: &[&str] = &[
     "ArchonNature",
     "ArchonUndeath",
     "ArchonOfChayula",
-    // Ascendancy, keystone, and named player buffs
+    // Ascendancy, keystone, unique, and named player buffs
     "DeadeyeTailwind",
+    "PetrifiedBlood",
     "BloodthirstyGladiator",
     "SkilledGladiator",
     "GladiatorsProwess",
@@ -65,14 +66,8 @@ const PLAYER_BUFF_TEMPLATES: &[&str] = &[
     "PrimalInspiration",
     "AscendancyBuffHornOnslaught",
     "AscendancyJadeHulkWarcry",
-    "TimerotStack",
-    "ReparationStack",
-    "gemling_barrier_red",
-    "gemling_barrier_blue",
-    "gemling_barrier_green",
-    "InternecineDrawCorruptedForm",
-    "InternecineDrawCleansedForm",
-    "IdleHands",
+    "AscendancyGemlingChargeGenerator",
+    "ReapersTouchKillstreak",
 ];
 
 pub(super) fn resolve_buff_definition(
