@@ -386,6 +386,146 @@ def _valid_unique_mod_affinities(affinities, valid_stats, *, required):
     return not required or bool(entries)
 
 
+REQUIRED_PLAYER_BUFF_TEMPLATES = (
+    "ArchonElemental",
+    "ArchonFire",
+    "ArchonCold",
+    "ArchonLightning",
+    "ArchonNature",
+    "ArchonUndeath",
+    "ArchonOfChayula",
+    "DeadeyeTailwind",
+    "PetrifiedBlood",
+    "BloodthirstyGladiator",
+    "SkilledGladiator",
+    "GladiatorsProwess",
+    "PuppetMaster",
+    "Executioner",
+    "OverflowingChalice",
+    "DaressosDance",
+    "FearIncarnate",
+    "FearOverwhelming",
+    "BonesBuff",
+    "InstabilityBuff",
+    "DivineStrikes",
+    "DruidicProwess",
+    "DisorderlyConduct",
+    "Bedlam",
+    "Finality",
+    "LeviathanPlate",
+    "RunicBinding",
+    "RunicFury",
+    "PrimalInspiration",
+    "AscendancyBuffHornOnslaught",
+    "AscendancyJadeHulkWarcry",
+    "AscendancyGemlingChargeGenerator",
+    "ReapersTouchKillstreak",
+)
+
+
+def _valid_buff_templates(buff_templates, valid_stats, *, required):
+    if buff_templates is None:
+        return not required
+    if not isinstance(buff_templates, dict):
+        return False
+    for name, entry in buff_templates.items():
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or name != name.strip()
+            or not isinstance(entry, dict)
+        ):
+            return False
+        duration = entry.get("duration")
+        stats = entry.get("stats")
+        if (
+            not isinstance(duration, (int, float))
+            or isinstance(duration, bool)
+            or not math.isfinite(duration)
+            or duration < 0
+            or not isinstance(stats, dict)
+            or not stats
+        ):
+            return False
+        for stat_id, val in stats.items():
+            if (
+                not isinstance(stat_id, str)
+                or not stat_id.strip()
+                or stat_id != stat_id.strip()
+                or stat_id not in valid_stats
+                or not isinstance(val, int)
+                or isinstance(val, bool)
+                or val == 0
+                or not -(2**31) <= val < 2**31
+            ):
+                return False
+    if not required:
+        return True
+    has_wildwood = any(k.startswith("WildwoodEmpowerment") for k in buff_templates)
+    return has_wildwood and all(k in buff_templates for k in REQUIRED_PLAYER_BUFF_TEMPLATES)
+
+
+def _valid_flask_buff_stats(base_items, valid_stats, *, required):
+    if not isinstance(base_items, list):
+        return False
+    saw_charm = False
+    for base in base_items:
+        if not isinstance(base, dict):
+            return False
+        flask = base.get("flask")
+        has_stats = "flask_buff_stats" in base
+        if has_stats:
+            if not isinstance(flask, dict):
+                return False
+            entries = base["flask_buff_stats"]
+            if not isinstance(entries, list) or not entries:
+                return False
+            seen = set()
+            for item in entries:
+                if (
+                    not isinstance(item, list)
+                    or len(item) != 2
+                    or not isinstance(item[0], str)
+                    or not item[0].strip()
+                    or item[0] != item[0].strip()
+                    or item[0] not in valid_stats
+                    or item[0] in seen
+                    or not isinstance(item[1], int)
+                    or isinstance(item[1], bool)
+                    or item[1] == 0
+                    or not -(2**31) <= item[1] < 2**31
+                ):
+                    return False
+                seen.add(item[0])
+        if isinstance(flask, dict) and flask.get("life") == 0 and flask.get("mana") == 0:
+            saw_charm = True
+            if required and not has_stats:
+                return False
+    return not required or saw_charm
+
+
+def _valid_tactician_buffs(skill_sets, buff_templates, *, required):
+    if not isinstance(skill_sets, list):
+        return False
+    templates = buff_templates if isinstance(buff_templates, dict) else {}
+    saw = False
+    for entry in skill_sets:
+        if not isinstance(entry, dict) or "tactician_buff" not in entry:
+            continue
+        buff_id = entry["tactician_buff"]
+        if (
+            entry.get("is_primary") is not True
+            or entry.get("is_support") is True
+            or not isinstance(buff_id, str)
+            or not buff_id.strip()
+            or buff_id != buff_id.strip()
+            or buff_id not in templates
+        ):
+            return False
+        saw = True
+    return not required or saw
+
+
 def _valid_unique_jewel_names(mapping, expected_keys, *, exact):
     if not isinstance(mapping, dict) or not mapping:
         return False
@@ -476,6 +616,14 @@ def verify(archive, *, current=False):
         }
         if not _valid_unique_mod_affinities(game.get("affinities"), valid_stats, required=current):
             raise ValueError("invalid or missing unique_mods affinity metadata")
+        if not _valid_buff_templates(game.get("buff_templates"), valid_stats, required=current):
+            raise ValueError("invalid or missing buff_templates")
+        if not _valid_flask_buff_stats(game.get("base_items", []), valid_stats, required=current):
+            raise ValueError("invalid or missing charm flask_buff_stats")
+        if not _valid_tactician_buffs(
+            game.get("skill_sets", []), game.get("buff_templates"), required=current
+        ):
+            raise ValueError("invalid or missing tactician_buff")
         jewel_name_keys = {
             k
             for k, v in (game.get("jewel_limits") or {}).items()

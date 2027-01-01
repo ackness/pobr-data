@@ -148,6 +148,9 @@ pub struct SkillStatSetRecord {
     /// True when every `SkillGems` row linked to this effect has empty `CraftingTypes` (cannot be cut from uncut gems).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncraftable_gem: bool,
+    /// Native `TacticianTotemBuffs` template ID in `buff_templates` for deployed totems.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tactician_buff: Option<String>,
 }
 
 impl SkillLevelRecord {
@@ -531,15 +534,63 @@ impl GamePack {
             .values()
             .all(|c| !c.id.is_empty() && c.max_sockets <= 2)
             .ok_or("invalid item_classes entry")?;
+        let valid_stat_id = |id: &str| {
+            !id.is_empty()
+                && id == id.trim()
+                && pack
+                    .stats
+                    .binary_search_by(|s| s.id.as_str().cmp(id))
+                    .is_ok()
+        };
+        pack.buff_templates
+            .iter()
+            .all(|(id, bt)| {
+                !id.is_empty()
+                    && id == id.trim()
+                    && bt.duration.is_finite()
+                    && bt.duration >= 0.0
+                    && !bt.stats.is_empty()
+                    && bt
+                        .stats
+                        .iter()
+                        .all(|(stat_id, &v)| valid_stat_id(stat_id) && v != 0)
+            })
+            .ok_or("invalid buff_templates entry")?;
+        pack.skill_sets
+            .iter()
+            .all(|s| {
+                s.tactician_buff.as_deref().is_none_or(|id| {
+                    s.is_primary
+                        && !s.is_support
+                        && !id.is_empty()
+                        && id == id.trim()
+                        && pack.buff_templates.contains_key(id)
+                })
+            })
+            .ok_or("invalid skill_sets tactician_buff reference")?;
         pack.base_items
             .iter()
             .all(|b| {
-                b.max_sockets <= 2
-                    && b.granted_skills
+                if b.max_sockets > 2
+                    || !b
+                        .granted_skills
                         .iter()
                         .all(|id| pack.primary_skill_set(id).is_some())
+                {
+                    return false;
+                }
+                if b.flask_buff_stats.is_empty() {
+                    return true;
+                }
+                if b.flask.is_none() {
+                    return false;
+                }
+                let mut seen = std::collections::BTreeSet::new();
+                b.flask_buff_stats
+                    .iter()
+                    .all(|(id, v)| valid_stat_id(id) && *v != 0 && seen.insert(id.as_str()))
             })
-            .ok_or("invalid base item socket cap or granted skill")?;
+            .ok_or("invalid base item socket cap, granted skill, or flask_buff_stats")?;
         pack.item_granted_skills
             .iter()
             .all(|(effect_id, grant)| {
@@ -565,15 +616,9 @@ impl GamePack {
             .iter()
             .all(|m| {
                 !m.stats.is_empty()
-                    && m.stats.iter().all(|(id, min, max)| {
-                        !id.is_empty()
-                            && id == id.trim()
-                            && pack
-                                .stats
-                                .binary_search_by(|s| s.id.as_str().cmp(id.as_str()))
-                                .is_ok()
-                            && min <= max
-                    })
+                    && m.stats
+                        .iter()
+                        .all(|(id, min, max)| valid_stat_id(id) && min <= max)
                     && (m.tags & !valid_affinity_mask) == 0
             })
             .ok_or("invalid affinities.unique_mods entry")?;

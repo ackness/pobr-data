@@ -161,7 +161,7 @@ pub struct ItemClassRecord {
 }
 
 /// Base item entry compiled from `BaseItemTypes.json` joined with weapon/armour tables.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaseItemRecord {
     pub id: String,
     pub name: String,
@@ -177,6 +177,9 @@ pub struct BaseItemRecord {
     pub armour: Option<ArmourProps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flask: Option<FlaskProps>,
+    /// Active buff stat grants from `Flasks.UtilityBuff` -> `UtilityFlaskBuffs` -> `BuffDefinitions`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flask_buff_stats: Vec<(String, i32)>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub req_str: u16,
     #[serde(default, skip_serializing_if = "is_zero")]

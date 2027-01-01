@@ -279,6 +279,7 @@ pub(super) fn compile_base_items(
     mod_ids_by_row: &BTreeMap<usize, String>,
     socketable_classes: &BTreeSet<u16>,
     skill_gem_effects: &BTreeMap<usize, Vec<String>>,
+    stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<CompiledBases, String> {
     let tags_by_row = facts.ids("Tags")?;
     let two_hand_classes: BTreeSet<u16> = facts
@@ -450,7 +451,7 @@ pub(super) fn compile_base_items(
         grant.base_items.dedup();
     }
 
-    let flasks = compile_flasks(facts, &base_doc)?;
+    let mut flasks = compile_flasks(facts, &base_doc, stat_by_row)?;
     let mut out = Vec::with_capacity(base_doc.rows.len());
     for r in base_doc.rows {
         let v = r.values;
@@ -490,6 +491,10 @@ pub(super) fn compile_base_items(
         let [req_str, req_dex, req_int] = attr_reqs.get(&r.row).copied().unwrap_or_default();
         let (granted_skills, no_reservation_grants) =
             granted_by_base.remove(&r.row).unwrap_or_default();
+        let (flask, flask_buff_stats) = match flasks.remove(&r.row) {
+            Some((props, stats)) => (Some(props), stats),
+            None => (None, Vec::new()),
+        };
         out.push(BaseItemRecord {
             id: v.id,
             name: v.name,
@@ -499,7 +504,8 @@ pub(super) fn compile_base_items(
             tags,
             weapon: weapons.get(&r.row).copied(),
             armour: armours.get(&r.row).copied(),
-            flask: flasks.get(&r.row).copied(),
+            flask,
+            flask_buff_stats,
             req_str,
             req_dex,
             req_int,
@@ -512,10 +518,13 @@ pub(super) fn compile_base_items(
     Ok((out, item_classes, item_granted_skills))
 }
 
+type CompiledFlasks = BTreeMap<usize, (FlaskProps, Vec<(String, i32)>)>;
+
 fn compile_flasks(
     facts: &Facts,
     bases: &TableDoc<BaseItemRow>,
-) -> Result<BTreeMap<usize, FlaskProps>, String> {
+    stat_by_row: &BTreeMap<usize, (String, bool)>,
+) -> Result<CompiledFlasks, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct Charges {
@@ -530,9 +539,23 @@ fn compile_flasks(
         recovery_time: u16,
         life_per_use: u16,
         mana_per_use: u16,
+        #[serde(default)]
+        utility_buff: Vec<usize>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct UtilityBuffRow {
+        buff_definition: usize,
+        stat_values: Vec<i32>,
     }
     let charges = facts.table::<Charges>("ComponentCharges")?;
     let flasks = facts.table::<Flask>("Flasks")?;
+    let utility_buffs: BTreeMap<_, _> = facts
+        .table::<UtilityBuffRow>("UtilityFlaskBuffs")?
+        .index(|v| v);
+    let buff_defs: BTreeMap<_, _> = facts
+        .table::<buffs::BuffDefinitionRow>("BuffDefinitions")?
+        .index(|v| v);
     let mut by_id = BTreeMap::new();
     for row in charges.rows {
         let c = row.values;
@@ -562,15 +585,50 @@ fn compile_flasks(
         if f.recovery_time == 0 {
             return Err(format!("invalid duration for {}", base.values.id));
         }
+        let mut buff_stats = BTreeMap::new();
+        for buff_row in f.utility_buff {
+            let ub = utility_buffs.get(&buff_row).ok_or_else(|| {
+                format!(
+                    "Flasks row {} ({}) references unknown UtilityFlaskBuffs row {buff_row}",
+                    row.row, base.values.id
+                )
+            })?;
+            let def = buff_defs.get(&ub.buff_definition).ok_or_else(|| {
+                format!(
+                    "UtilityFlaskBuffs row {buff_row} ({}) references unknown BuffDefinition {}",
+                    base.values.id, ub.buff_definition
+                )
+            })?;
+            let grants = buffs::resolve_buff_definition(
+                &format!("{} UtilityFlaskBuffs[{buff_row}]", base.values.id),
+                def,
+                &ub.stat_values,
+                stat_by_row,
+            )?;
+            for (stat, val) in grants {
+                if buff_stats.insert(stat.clone(), val).is_some() {
+                    return Err(format!(
+                        "{}: duplicate utility flask buff stat {stat}",
+                        base.values.id
+                    ));
+                }
+            }
+        }
+        if f.life_per_use == 0 && f.mana_per_use == 0 && buff_stats.is_empty() {
+            return Err(format!("missing charm utility buff for {}", base.values.id));
+        }
         out.insert(
             base.row,
-            FlaskProps {
-                max_charges,
-                charges_used,
-                duration_ms: u32::from(f.recovery_time) * 100,
-                life: f.life_per_use,
-                mana: f.mana_per_use,
-            },
+            (
+                FlaskProps {
+                    max_charges,
+                    charges_used,
+                    duration_ms: u32::from(f.recovery_time) * 100,
+                    life: f.life_per_use,
+                    mana: f.mana_per_use,
+                },
+                buff_stats.into_iter().collect(),
+            ),
         );
     }
     Ok(out)

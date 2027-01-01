@@ -9,7 +9,13 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from pobr_data.bundle import LOCALE_GROUPS, LOCALES, identity, verify
+from pobr_data.bundle import (
+    LOCALE_GROUPS,
+    LOCALES,
+    REQUIRED_PLAYER_BUFF_TEMPLATES,
+    identity,
+    verify,
+)
 from pobr_data.locale import (
     affinity_bonuses,
     description_origins,
@@ -488,6 +494,7 @@ class Inputs(unittest.TestCase):
             item_granted_skills=None,
             jewel_limits=None,
             unique_mods=None,
+            buff_templates=None,
             display_entries=None,
             trade_catalog=trade_doc,
         ):
@@ -513,7 +520,30 @@ class Inputs(unittest.TestCase):
             default_bases = [
                 {"id": "Metadata/Items/Armours/BodyArmours/FourBody1", "max_sockets": 2},
                 {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+                {
+                    "id": "Metadata/Items/Flasks/FourCharm11",
+                    "flask": {
+                        "max_charges": 80,
+                        "charges_used": 80,
+                        "duration_ms": 4000,
+                        "life": 0,
+                        "mana": 0,
+                    },
+                    "flask_buff_stats": [["base_cold_damage_resistance_%", 18]],
+                },
             ]
+            default_buff_templates = {
+                name: {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}}
+                for name in REQUIRED_PLAYER_BUFF_TEMPLATES
+            }
+            default_buff_templates["WildwoodEmpowermentThawing"] = {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 75},
+            }
+            default_buff_templates["PlayerTacticianRipwireAura"] = {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 20},
+            }
             default_entries = {
                 "Liquid Envy": "液化嫉妒",
                 "Diluted Liquid Ire": "稀释的液化愤怒",
@@ -535,8 +565,10 @@ class Inputs(unittest.TestCase):
                     [
                         {
                             "effect_id": "SparkPlayer",
+                            "is_primary": True,
                             "alternate_quality_stats": [["base_number_of_projectiles", 150]],
                             "gem_families": ["FreshClip"],
+                            "tactician_buff": "PlayerTacticianRipwireAura",
                         }
                     ]
                     if skill_sets is None
@@ -545,6 +577,10 @@ class Inputs(unittest.TestCase):
                 "passives": default_game_passives if game_passives is None else game_passives,
                 "base_items": default_bases if base_items is None else base_items,
             }
+            if buff_templates is None:
+                game_doc["buff_templates"] = default_buff_templates
+            elif buff_templates is not False:
+                game_doc["buff_templates"] = buff_templates
             if item_classes is None:
                 game_doc["item_classes"] = {
                     "24": {"id": "Body Armour", "name": "Body Armours", "max_sockets": 2}
@@ -764,11 +800,149 @@ class Inputs(unittest.TestCase):
                     item_granted_skills=False,
                     jewel_limits=False,
                     unique_mods=False,
+                    buff_templates=False,
                     trade_catalog=None,
                 )
             ),
             meta,
         )
+        base_buff_templates = {
+            **{
+                name: {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 25}}
+                for name in REQUIRED_PLAYER_BUFF_TEMPLATES
+            },
+            "WildwoodEmpowermentThawing": {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 75},
+            },
+            "PlayerTacticianRipwireAura": {
+                "duration": 0.0,
+                "stats": {"base_cold_damage_resistance_%": 20},
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "buff_templates"):
+            verify(
+                archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, buff_templates={}),
+                current=True,
+            )
+        for bad_buffs in (
+            {k: v for k, v in base_buff_templates.items() if k != "DeadeyeTailwind"},
+            {k: v for k, v in base_buff_templates.items() if k != "WildwoodEmpowermentThawing"},
+            {"ArchonElemental": {"duration": -1.0, "stats": {"base_cold_damage_resistance_%": 25}}},
+            {"ArchonElemental": {"duration": 10.0, "stats": {}}},
+            {"ArchonElemental": {"duration": 10.0, "stats": {"unknown": 25}}},
+            {"ArchonElemental": {"duration": 10.0, "stats": {"base_cold_damage_resistance_%": 0}}},
+        ):
+            with self.assertRaisesRegex(ValueError, "buff_templates"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        buff_templates=bad_buffs,
+                    ),
+                    current=True,
+                )
+        for bad_charm_bases in (
+            [
+                {"id": "Metadata/Items/Armours/BodyArmours/FourBody1", "max_sockets": 2},
+                {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+                {
+                    "id": "Metadata/Items/Flasks/FourCharm11",
+                    "flask": {
+                        "max_charges": 80,
+                        "charges_used": 80,
+                        "duration_ms": 4000,
+                        "life": 0,
+                        "mana": 0,
+                    },
+                },
+            ],
+            [
+                {"id": "Metadata/Items/Armours/BodyArmours/FourBody1", "max_sockets": 2},
+                {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+                {
+                    "id": "Metadata/Items/Flasks/FourCharm11",
+                    "flask": {
+                        "max_charges": 80,
+                        "charges_used": 80,
+                        "duration_ms": 4000,
+                        "life": 0,
+                        "mana": 0,
+                    },
+                    "flask_buff_stats": [["not-a-stat", 18]],
+                },
+            ],
+            [
+                {
+                    "id": "Metadata/Items/Armours/BodyArmours/FourBody1",
+                    "max_sockets": 2,
+                    "flask_buff_stats": [["base_cold_damage_resistance_%", 18]],
+                },
+                {"id": "Metadata/Items/Rings/FourRingUnique1", "hidden": True},
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "flask_buff_stats"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        base_items=bad_charm_bases,
+                    ),
+                    current=True,
+                )
+        for bad_tactician in (
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": True,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                }
+            ],
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": False,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                    "tactician_buff": "PlayerTacticianRipwireAura",
+                }
+            ],
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": True,
+                    "is_support": True,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                    "tactician_buff": "PlayerTacticianRipwireAura",
+                }
+            ],
+            [
+                {
+                    "effect_id": "SparkPlayer",
+                    "is_primary": True,
+                    "alternate_quality_stats": [["base_number_of_projectiles", 150]],
+                    "gem_families": ["FreshClip"],
+                    "tactician_buff": "MissingBuff",
+                }
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "tactician_buff"):
+                verify(
+                    archive(
+                        LOCALES,
+                        LOCALES,
+                        LOCALES,
+                        jewel_name_langs=LOCALES,
+                        skill_sets=bad_tactician,
+                    ),
+                    current=True,
+                )
         with self.assertRaisesRegex(ValueError, "unique_mods"):
             verify(
                 archive(LOCALES, LOCALES, LOCALES, jewel_name_langs=LOCALES, unique_mods=False),
@@ -900,6 +1074,15 @@ class Inputs(unittest.TestCase):
                 {"Diluted Liquid Ire": "稀释的液化愤怒"},
                 "zh-CN",
             )
+
+    def test_required_player_buff_templates_match_rust_compiler(self):
+        import re
+
+        src = Path("crates/pack/src/domains/buffs.rs").read_text(encoding="utf-8")
+        m = re.search(r"const PLAYER_BUFF_TEMPLATES: &\[&str\] = &\[(.*?)\];", src, re.DOTALL)
+        self.assertIsNotNone(m)
+        rust_ids = tuple(re.findall(r'"([^"]+)"', m.group(1)))
+        self.assertEqual(REQUIRED_PLAYER_BUFF_TEMPLATES, rust_ids)
 
     def test_incomplete_archives_are_rejected(self):
         buf = io.BytesIO()
