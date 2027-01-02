@@ -13,6 +13,7 @@ from pobr_data.bundle import (
     LOCALE_GROUPS,
     LOCALES,
     REQUIRED_PLAYER_BUFF_TEMPLATES,
+    _valid_bound_inputs,
     identity,
     verify,
 )
@@ -689,6 +690,22 @@ class Inputs(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "monster experience"):
             verify(archive([], legacy_monsters=True), current=True)
+        game = {
+            "monster_varieties": [{"experience_mult": 115}],
+            "base_skill_effects": {"Bound": "Original"},
+            "skill_sets": [
+                {"effect_id": "Bound", "is_primary": True},
+                {"effect_id": "Original", "is_primary": True},
+            ],
+        }
+        self.assertTrue(_valid_bound_inputs(game, required=True))
+        for key in ("monster_varieties", "base_skill_effects"):
+            self.assertFalse(_valid_bound_inputs({k: v for k, v in game.items() if k != key}, required=False))
+        for link in ({"Bound": "Unknown"}, {"Bound": "Bound"}, {"Bound": "Original", "Original": "Bound"}):
+            self.assertFalse(_valid_bound_inputs(dict(game, base_skill_effects=link), required=False))
+        for flag in ({"is_primary": 1}, {"is_primary": False}, {"is_support": True}):
+            game["skill_sets"][1] = {"effect_id": "Original", "is_primary": True, **flag}
+            self.assertFalse(_valid_bound_inputs(game, required=False))
         for value in (True, 0, None, -1, 2**31):
             with self.assertRaisesRegex(ValueError, "monster experience"):
                 verify(archive([], monster_experience=value))

@@ -151,6 +151,28 @@ fn transformed_gems_use_native_rows_and_keep_monster_experience() {
         pack.monster_varieties[0].experience_mult.unwrap().get(),
         115
     );
+    let read = |value: &Value| {
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(value).unwrap())
+    };
+    let mut doc = json!(pack);
+    assert_eq!(read(&doc).unwrap(), pack);
+    let links = doc["base_skill_effects"].take();
+    for invalid in [
+        json!({"Transformed":"Missing"}),
+        json!({"Capture":"Transformed","Transformed":"Capture"}),
+    ] {
+        doc["base_skill_effects"] = invalid;
+        assert!(read(&doc).is_err());
+    }
+    doc.as_object_mut().unwrap().remove("base_skill_effects");
+    assert!(read(&doc).is_err());
+    doc["monster_varieties"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("experience_mult");
+    assert!(read(&doc).is_ok());
+    doc["base_skill_effects"] = links;
+    assert!(read(&doc).is_err());
     for (parent, experience, error) in [
         (0, 115, "BaseSkillGem"),
         (20, 115, "BaseSkillGem"),

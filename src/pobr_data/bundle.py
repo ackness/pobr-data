@@ -145,7 +145,10 @@ def _valid_bound_inputs(game, *, required):
     active = {
         row["effect_id"]
         for row in game.get("skill_sets", [])
-        if row.get("is_primary") and not row.get("is_support") and isinstance(row.get("effect_id"), str)
+        if row.get("is_primary") is True
+        and row.get("is_support", False) is False
+        and isinstance(row.get("effect_id"), str)
+        and row["effect_id"].strip()
     }
     return all(
         child in active and isinstance(base, str) and base in active and base not in parents

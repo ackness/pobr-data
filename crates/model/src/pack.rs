@@ -520,9 +520,10 @@ impl GamePack {
             .iter()
             .all(|(effect, base)| {
                 !pack.base_skill_effects.contains_key(base)
-                    && [effect, base]
-                        .into_iter()
-                        .all(|id| pack.primary_skill_set(id).is_some_and(|s| !s.is_support))
+                    && [effect, base].into_iter().all(|id| {
+                        !id.trim().is_empty()
+                            && pack.primary_skill_set(id).is_some_and(|s| !s.is_support)
+                    })
             })
             .ok_or("invalid base skill gem reference")?;
         pack.classes
