@@ -479,6 +479,8 @@ class Inputs(unittest.TestCase):
             skill_langs=(),
             specific_langs=(),
             *,
+            monster_experience=100,
+            legacy_monsters=False,
             skill_override=None,
             specific_override=None,
             jewel_name_langs=(),
@@ -558,6 +560,8 @@ class Inputs(unittest.TestCase):
                 affinities_doc["unique_mods"] = unique_mods
             game_doc = {
                 "meta": meta,
+                "monster_varieties": [{"experience_mult": monster_experience}],
+                "base_skill_effects": {"Bound": "SparkPlayer"},
                 "stats": [{"id": "base_cold_damage_resistance_%"}],
                 "affinities": affinities_doc,
                 "mods": [{"id": "IncursionArm3", "affinity_tags": 2}] if mods is None else mods,
@@ -569,7 +573,8 @@ class Inputs(unittest.TestCase):
                             "alternate_quality_stats": [["base_number_of_projectiles", 150]],
                             "gem_families": ["FreshClip"],
                             "tactician_buff": "PlayerTacticianRipwireAura",
-                        }
+                        },
+                        {"effect_id": "Bound", "is_primary": True, "alternate_quality_stats": []},
                     ]
                     if skill_sets is None
                     else skill_sets
@@ -577,6 +582,9 @@ class Inputs(unittest.TestCase):
                 "passives": default_game_passives if game_passives is None else game_passives,
                 "base_items": default_bases if base_items is None else base_items,
             }
+            if legacy_monsters:
+                del game_doc["base_skill_effects"]
+                game_doc["monster_varieties"] = [{}]
             if buff_templates is None:
                 game_doc["buff_templates"] = default_buff_templates
             elif buff_templates is not False:
@@ -679,6 +687,11 @@ class Inputs(unittest.TestCase):
                         )
             return buf
 
+        with self.assertRaisesRegex(ValueError, "monster experience"):
+            verify(archive([], legacy_monsters=True), current=True)
+        for value in (True, 0, None, -1, 2**31):
+            with self.assertRaisesRegex(ValueError, "monster experience"):
+                verify(archive([], monster_experience=value))
         self.assertEqual(verify(archive([])), meta)
         self.assertEqual(verify(archive(LOCALES)), meta)
         self.assertEqual(verify(archive(LOCALES, LOCALES)), meta)
@@ -790,6 +803,7 @@ class Inputs(unittest.TestCase):
                     LOCALES,
                     LOCALES,
                     mods=[{"id": "Legacy"}],
+                    legacy_monsters=True,
                     skill_sets=[{}],
                     passives=[{"id": 10}],
                     game_passives=[{"graph_id": 10}],

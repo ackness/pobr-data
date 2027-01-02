@@ -48,7 +48,7 @@ mise run data build .cache/source .cache/replay
 diff -qr dist .cache/replay
 ```
 
-Use `verify --current` for release candidates. The game pack must include per-mod `affinity_tags` and `alternate_quality_stats` on the applicable skill sets. The UI catalog must include passive anoint `recipe` entries whose emotion names are present in both localized display dictionaries. All three locales must include item help, `skill_csd` and `specific_skill_csd`. Plain `verify` also accepts older archives for this patch that predate optional fields.
+Use `verify --current` for release candidates. The game pack must include valid transformed gem references in `base_skill_effects`, a positive `experience_mult` on every monster variety, per-mod `affinity_tags` and `alternate_quality_stats` on the applicable skill sets. The UI catalog must include passive anoint `recipe` entries whose emotion names are present in both localized display dictionaries. All three locales must include item help, `skill_csd` and `specific_skill_csd`. Plain `verify` also accepts older archives for this patch that predate optional fields.
 
 The compiler writes a temporary projection and a complete runtime in private staging. It promotes only the verified ZIP and the checksum list to a new destination. Review the printed lock, compare the numerical game data, catalog and CLI results against the last supported application, and record the approved ZIP digest in `inputs/release.json` under `runtime_sha256`. Review the diff, test the application against the candidate and scan the expanded files for secrets before publication.
 

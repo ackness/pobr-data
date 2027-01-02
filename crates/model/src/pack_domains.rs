@@ -272,6 +272,9 @@ pub struct MonsterLevelRecord {
 pub struct MonsterVarietyRecord {
     pub id: String,
     pub name: String,
+    /// Native MonsterVarieties.ExperienceMultiplier, with 100 as the unit multiplier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experience_mult: Option<std::num::NonZeroU32>,
     pub damage_mult: i32,
     pub life_mult: i32,
     pub attack_speed_ms: i32,

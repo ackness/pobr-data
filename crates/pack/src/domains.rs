@@ -859,7 +859,12 @@ pub(super) fn compile_monster_varieties(
             .monster_type
             .and_then(|id| by_type.get(&id))
             .ok_or_else(|| format!("unknown MonsterType for {}", v.id))?;
+        let experience = u32::try_from(v.experience_multiplier)
+            .ok()
+            .and_then(std::num::NonZeroU32::new)
+            .ok_or_else(|| format!("invalid ExperienceMultiplier for {}", v.id))?;
         out.push(MonsterVarietyRecord {
+            experience_mult: Some(experience),
             id: v.id,
             name: v.name,
             damage_mult: v.damage_multiplier,
@@ -1170,6 +1175,7 @@ struct MonsterVarietyRow {
     id: String,
     name: String,
     monster_type: Option<usize>,
+    experience_multiplier: i32,
     damage_multiplier: i32,
     life_multiplier: i32,
     attack_speed: i32,

@@ -431,6 +431,9 @@ pub struct GamePack {
     pub extra_constants: BTreeMap<String, f64>,
     /// `BaseItemTypes.Id` (gem) or `ActiveSkills.Id` -> primary `GrantedEffects.Id`.
     pub gem_effects: BTreeMap<String, String>,
+    /// Transformed effect ID to original effect ID via SkillGems.BaseSkillGem.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub base_skill_effects: BTreeMap<String, String>,
     /// Native SkillGemsForUniqueStat.Index -> gem BaseItemTypes.Id.
     pub specific_gems: BTreeMap<u16, String>,
     /// Tree effect ID -> native grant and optional generic effect for the same ActiveSkill.
@@ -467,8 +470,13 @@ impl GamePack {
             .iter()
             .all(|c| c.lang.is_none())
             .ok_or("game-pack csd must have lang = null")?;
+        let transformed = !pack.base_skill_effects.is_empty();
         if let Some(mv) = pack.monster_varieties.iter().find(|mv| {
-            !mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
+            mv.experience_mult.is_some() != transformed
+                || mv
+                    .experience_mult
+                    .is_some_and(|x| x.get() > i32::MAX as u32)
+                || !mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
                 || [
                     mv.life_mult,
                     mv.damage_mult,
@@ -506,6 +514,17 @@ impl GamePack {
             .all(|(k, v)| !k.is_empty() && v.is_finite())
             .ok_or("invalid extra_constants entry")?;
         pack.sort_for_lookup();
+        (!transformed || !pack.monster_varieties.is_empty())
+            .ok_or("missing transformed monster inputs")?;
+        pack.base_skill_effects
+            .iter()
+            .all(|(effect, base)| {
+                !pack.base_skill_effects.contains_key(base)
+                    && [effect, base]
+                        .into_iter()
+                        .all(|id| pack.primary_skill_set(id).is_some_and(|s| !s.is_support))
+            })
+            .ok_or("invalid base skill gem reference")?;
         pack.classes
             .values()
             .filter_map(|c| c.start_node)

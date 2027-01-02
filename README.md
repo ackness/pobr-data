@@ -33,6 +33,8 @@ An ascendancy with a `variant` uses the coordinates and links of its `base`. Eac
 
 ## Reading saved items
 
+Revision 10 adds `base_skill_effects`, mapping a transformed gem’s primary effect to the original effect through `SkillGems.BaseSkillGem`. Each monster variety carries its native `experience_mult` with 100 representing 1×. Older archives omit both inputs. The application owns reservation rules and the selected monster.
+
 The optional `keywords` dictionary maps client link IDs to a localized term and definition. Bind a link such as `[Resistances|Cold Resistance]` by its ID. Plain item text can recover the ID from an unambiguous description template. A missing definition leaves the original text readable.
 
 Each `affinity_bonuses` entry contains the accepted labels, the matching modifier tag and the ordered bonuses for one Affinity. The first bonus requires one matching equipped item. These display strings use the international values and the locale's unit formatting. Calculations read the original choices from `game-pack.json`.

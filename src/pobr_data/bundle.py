@@ -129,6 +129,30 @@ def _valid_quality_pairs(pairs):
     )
 
 
+def _valid_bound_inputs(game, *, required):
+    monsters = game.get("monster_varieties", [])
+    parents = game.get("base_skill_effects")
+    if not isinstance(monsters, list) or not all(isinstance(m, dict) for m in monsters):
+        return False
+    if "base_skill_effects" not in game and not any("experience_mult" in m for m in monsters):
+        return not required
+    if not isinstance(parents, dict) or not parents or not monsters:
+        return False
+    for monster in monsters:
+        value = monster.get("experience_mult")
+        if type(value) is not int or not 0 < value < 2**31:
+            return False
+    active = {
+        row["effect_id"]
+        for row in game.get("skill_sets", [])
+        if row.get("is_primary") and not row.get("is_support") and isinstance(row.get("effect_id"), str)
+    }
+    return all(
+        child in active and isinstance(base, str) and base in active and base not in parents
+        for child, base in parents.items()
+    )
+
+
 def _valid_mod_affinity_tags(mods, *, required):
     if not isinstance(mods, list):
         return False
@@ -624,6 +648,8 @@ def verify(archive, *, current=False):
             game.get("skill_sets", []), game.get("buff_templates"), required=current
         ):
             raise ValueError("invalid or missing tactician_buff")
+        if not _valid_bound_inputs(game, required=current):
+            raise ValueError("invalid or missing monster experience or base skill effects")
         jewel_name_keys = {
             k
             for k, v in (game.get("jewel_limits") or {}).items()
