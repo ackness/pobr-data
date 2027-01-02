@@ -589,6 +589,38 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
             Some((row.row, &base.id))
         })
         .collect();
+    let mut base_skill_effects = BTreeMap::new();
+    for row in gems.iter().flat_map(|table| &table.rows) {
+        let Some(base) = row.values.base_skill_gem else {
+            continue;
+        };
+        let single = |key| match skill_gem_effects.get(&key).map(Vec::as_slice) {
+            Some([id])
+                if skill_sets
+                    .iter()
+                    .any(|s| s.effect_id == *id && s.is_primary && !s.is_support) =>
+            {
+                Ok(id.clone())
+            }
+            _ => Err(format!(
+                "invalid BaseSkillGem effect at SkillGems row {key}"
+            )),
+        };
+        let id = single(row.row)?;
+        let parent = single(base)?;
+        if id == parent || base_skill_effects.insert(id, parent).is_some() {
+            return Err(format!(
+                "conflicting BaseSkillGem at SkillGems row {}",
+                row.row
+            ));
+        }
+    }
+    if base_skill_effects
+        .values()
+        .any(|id| base_skill_effects.contains_key(id))
+    {
+        return Err("nested BaseSkillGem reference".into());
+    }
     let mut specific_gems = BTreeMap::new();
     for row in &facts.table::<SpecificGem>("SkillGemsForUniqueStat")?.rows {
         let v = &row.values;
@@ -727,6 +759,7 @@ pub fn compile(input: &[u8]) -> Result<(GamePack, Vec<LocalePack>, UiCatalog), S
         constants,
         extra_constants,
         gem_effects,
+        base_skill_effects,
         specific_gems,
         passive_skills,
         item_granted_skills,
@@ -1342,6 +1375,7 @@ fn compile_support_families(
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 struct SkillGemLinkRow {
+    base_skill_gem: Option<usize>,
     gem_colour: Option<u8>,
     base_item_type: Option<usize>,
     crafting_types: Vec<usize>,

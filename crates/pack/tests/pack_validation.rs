@@ -126,6 +126,67 @@ fn ui_stat_sets_keep_native_indices_across_hidden_labels() {
 }
 
 #[test]
+fn transformed_gems_use_native_rows_and_keep_monster_experience() {
+    let constants = game_constants();
+    let source = |parent, experience| {
+        inputs(&[
+        ("GameConstants", &constants),
+        ("MonsterTypes", r#"{"rows":[{"_row":7,"values":{"BaseDamageIgnoresAttackSpeed":false}}]}"#),
+        ("MonsterVarieties", &json!({"rows":[{"_row":3,"values":{"Id":"Monster","MonsterType":7,"ExperienceMultiplier":experience}}]}).to_string()),
+        ("GrantedEffects", r#"{"rows":[
+            {"_row":9,"values":{"Id":"Capture","StatSet":0,"Unknown6":0}},
+            {"_row":8,"values":{"Id":"Transformed","StatSet":1,"Unknown6":0}}
+        ]}"#),
+        ("GrantedEffectStatSets", r#"{"rows":[{"_row":0,"values":{"Id":"A"}},{"_row":1,"values":{"Id":"B"}}]}"#),
+        ("GemEffects", r#"{"rows":[{"_row":5,"values":{"GrantedEffect":8}},{"_row":6,"values":{"GrantedEffect":9}}]}"#),
+        ("SkillGems", &json!({"rows":[
+            {"_row":20,"values":{"GemEffects":[5],"BaseSkillGem":parent}},
+            {"_row":40,"values":{"GemEffects":[6]}}
+        ]}).to_string()),
+    ])
+    };
+    let (pack, _, _) = pobr_pack::compile(&source(40, 115)).unwrap();
+    assert_eq!(pack.base_skill_effects["Transformed"], "Capture");
+    assert_eq!(
+        pack.monster_varieties[0].experience_mult.unwrap().get(),
+        115
+    );
+    let read = |value: &Value| {
+        pobr_data_model::GamePack::from_json_slice(&serde_json::to_vec(value).unwrap())
+    };
+    let mut doc = json!(pack);
+    assert_eq!(read(&doc).unwrap(), pack);
+    let links = doc["base_skill_effects"].take();
+    for invalid in [
+        json!({"Transformed":"Missing"}),
+        json!({"Capture":"Transformed","Transformed":"Capture"}),
+    ] {
+        doc["base_skill_effects"] = invalid;
+        assert!(read(&doc).is_err());
+    }
+    doc.as_object_mut().unwrap().remove("base_skill_effects");
+    assert!(read(&doc).is_err());
+    doc["monster_varieties"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("experience_mult");
+    assert!(read(&doc).is_ok());
+    doc["base_skill_effects"] = links;
+    assert!(read(&doc).is_err());
+    for (parent, experience, error) in [
+        (0, 115, "BaseSkillGem"),
+        (20, 115, "BaseSkillGem"),
+        (40, 0, "ExperienceMultiplier"),
+    ] {
+        assert!(
+            pobr_pack::compile(&source(parent, experience))
+                .unwrap_err()
+                .contains(error)
+        );
+    }
+}
+
+#[test]
 fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
     reject(
         &[(
